@@ -1,0 +1,87 @@
+# Tokenrail
+
+**How much did I spend on AI tokens today?** Tokenrail answers that from the edge of your screen.
+
+It's a liquid black rail welded to the right edge of your Mac, with one budget ring per model.
+Touch the edge and the rail flows out. Hover a ring and a card grows out of the slab
+with what you've spent and what's left. Move away and everything tucks back into a hairline.
+
+<p align="center">
+  <img src="docs/images/rail-card.png" width="360" alt="Rail with the Claude card extruded">
+  <img src="docs/images/settings-costs.png" width="360" alt="Token costs sheet">
+</p>
+
+## Features
+
+- **Edge-native.** No Dock icon and no window to manage. The rail sleeps as three hairline meters on the
+  screen edge and wakes on touch (with a 90 ms dwell, so a quick pass doesn't trigger it). It floats over
+  every Space and full-screen app and never takes focus from what you're doing.
+- **Liquid geometry.** The rail, its concave fillets and the extruding card are a single animatable path.
+  The outline itself morphs (it isn't a crossfade): the card swells from a droplet, slides between rings,
+  and stretches the rail when it opens near the ends.
+- **Microinteractions.** Rings fill in a stagger with a glowing tip, and a white overflow lap appears when
+  you're over budget. Numbers roll with `numericText`. The Claude glyph spins while hovered. Force Touch
+  haptics tick as you move between rings and confirm a pin or a save. The gear turns as the settings
+  sheet unfolds from it.
+- **Three data modes.**
+  - **Demo:** deterministic sample data. With the defaults it reproduces the reference design exactly
+    (€0.58 / €2.44 / €2.60).
+  - **Manual:** your typical daily token mix multiplied by each model's rates.
+  - **Live feed:**
+    - **Claude Code logs** (`~/.claude/projects`) and **Codex CLI logs** (`~/.codex/sessions`), indexed
+      locally. Costs are API-equivalent at published list prices.
+    - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
+      Keychain. These figures are billed amounts.
+- **Fast.** The first index of ~32 GB of transcripts takes ~28 s on an M1 Pro. After that, each refresh
+  reads only the new bytes (~0.1 s).
+- **Click a ring** to pin its card. **Drag the rail** to slide it along the edge. **⌃⌥T** shows or hides it
+  from anywhere.
+- Respects **Reduce Motion**, labels every ring for **VoiceOver**, and supports € / $ / £.
+
+## Install
+
+Requires macOS 14+ and Xcode 16+ (Swift 6). Built and tuned on a 14" MacBook Pro M1 Pro running macOS 26.
+
+```bash
+scripts/build-app.sh            # → build/Tokenrail.app (release, hardened runtime, ad-hoc signed)
+scripts/build-app.sh --install  # also copies it to /Applications and launches it
+```
+
+The menu bar shows a small ring icon with Settings, Refresh Now and Quit.
+
+## Use
+
+| Do | Get |
+| --- | --- |
+| Push the pointer against the right screen edge | The rail flows out |
+| Hover a ring | Its card extrudes: model, spent, left, source, sparkline |
+| Click a ring or the pin | The card stays open |
+| Drag the rail vertically | It moves along the edge (remembered) |
+| Click the gear | Settings: *Sidebar* and *Token costs* |
+| ⌃⌥T | Show or hide from anywhere |
+
+### Going live
+
+1. Settings → **Usage data → Live feed**.
+2. Under **Sources**, choose **Claude Code** / **Codex CLI** (local), or **Admin API** (paste an
+   `sk-ant-admin…` or `sk-admin-…` key; it goes straight into the Keychain).
+3. Set a realistic **Budget / day** under **Token costs → Edit rates and token mix**. Heavy agentic use
+   easily runs tens of euros a day at API prices.
+
+Local-log numbers are *API-equivalent*. If you're on a subscription plan, they show what the same work
+would cost at list price, not what you were billed.
+
+## Develop
+
+```bash
+swift build                                 # debug build
+swift test                                  # 41 tests: parsing, indexing, pricing, API shapes, security
+.build/debug/Tokenrail --snapshot docs/images   # render every UI state offscreen to PNG
+.build/release/Tokenrail --diagnose             # index local logs and print per-period totals
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT © dloopy

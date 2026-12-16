@@ -1,0 +1,35 @@
+# Tokenrail (Mac-widget): Claude Code memory
+
+Edge-docked macOS rail showing AI token spend per model as budget rings. See README.md.
+
+## Build & Test
+
+```bash
+swift build                                   # debug
+swift test                                    # swift-testing suites in Tests/TokenrailCoreTests
+scripts/build-app.sh [--install]              # release .app (hardened runtime, ad-hoc signed)
+.build/debug/Tokenrail --snapshot /tmp/snap   # offscreen PNGs of every UI state (use for visual checks)
+.build/release/Tokenrail --diagnose           # index real local logs, print totals (numbers only)
+```
+
+## Architecture
+
+- `TokenrailCore`: pure domain layer, no AppKit/SwiftUI. All logic that can be tested lives here.
+- `Tokenrail`: AppKit/SwiftUI shell. `AppModel` (@MainActor @Observable) is the single source of truth.
+- `RailLayout` is the shared geometry for drawing and hit-testing. Change it there, never in a view.
+- Details: docs/ARCHITECTURE.md. Threat model: SECURITY.md.
+
+## Conventions
+
+- Swift 6 language mode, strict concurrency, `ExistentialAny`. Zero warnings.
+- The core type is `Preferences`. Don't name anything `Settings`, which collides with SwiftUI's `Settings` scene.
+- User-facing strings say "Settings". Secrets live only in Keychain (`SecretStore`), never in `Preferences`.
+- Every animation goes through `Theme.animation(_:reduceMotion:)`.
+
+## Known Traps
+
+- `ImageRenderer` can't draw `ScrollView` content. Snapshot mode swaps in `SnapshotSafeScroll`.
+- `screencapture` from the terminal returns black without Screen Recording permission. Use `--snapshot`.
+- Ad-hoc re-signing changes the code signature, so macOS re-prompts for Keychain access after each rebuild.
+- Claude Code logs repeat usage per streamed block: always dedupe by `message.id|requestId`.
+- Codex `cached_input_tokens` ⊂ `input_tokens`. Anthropic analytics `amount` is in **cents**, OpenAI's in dollars.

@@ -1,0 +1,89 @@
+# Architecture
+
+```
+Sources/
+├── TokenrailCore/            UI-free domain layer (100% unit-testable)
+│   ├── Model/                Preferences, Tracker, TokenCounts/TokenRates, PriceBook,
+│   │                         ModelNaming, UsagePeriod, TrackerReading + ReadingBuilder
+│   ├── Sources/              UsageSource implementations
+│   │   ├── DemoAndManualSources.swift
+│   │   ├── LogLineParser.swift     Claude Code + Codex JSONL → LogUsageEvent
+│   │   ├── LogUsageStore.swift     incremental, parallel, persisted log index (actor)
+│   │   ├── AdminAPIClients.swift   Anthropic analytics + OpenAI costs/usage
+│   │   └── LiveUsageSource.swift   routes each tracker to its connector
+│   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore
+└── Tokenrail/                AppKit + SwiftUI shell
+    ├── App/                  main (AppDelegate, status item), EdgePanel + EdgeController,
+    │                         Platform (Keychain, login item, hotkey, haptics), Snapshot, Diagnostics
+    ├── State/AppModel.swift  @Observable, @MainActor single source of truth
+    └── UI/                   RailLayout, RailShape, UsageRing, DetailCard, SettingsSheet, Controls
+```
+
+## Data flow
+
+```
+Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: TrackerOutcome]
+                                                        │
+                                   ReadingBuilder ◄─────┘   (currency, budget × days)
+                                        │
+                                   [TrackerReading] ──► SidebarView / SettingsSheet
+```
+
+- `AppModel.refresh()` runs one task at a time. A result is applied only if the preferences' *data
+  fingerprint* is unchanged, so pinning a card or moving the rail never throws away a refresh.
+- Admin API results are cached for 10 minutes (failures too, so a bad key doesn't hammer the API).
+  Local logs are re-scanned every 60 s and on wake. Only appended bytes are read.
+
+## The edge panel
+
+`EdgePanel` is a borderless, non-activating, transparent `NSPanel` (`.floating`, all Spaces, full-screen
+auxiliary), as tall as the screen's visible frame and flush with its right edge. It prefers the built-in
+display.
+
+`EdgeController` owns all pointer logic. On each mouse event (global and local monitors, plus a 30 Hz poll
+only while open) it:
+
+1. converts the pointer to panel coordinates,
+2. hit-tests against `RailLayout` (the same geometry the views draw with),
+3. sets `ignoresMouseEvents` so that only the visible slab captures clicks,
+4. expands after a 90 ms dwell in the edge hot zone, collapses after a 450 ms grace period, and maps the
+   hovered cell to a ring.
+
+The panel only becomes key while the settings sheet is open, which is when text fields need typing.
+
+## The liquid shape
+
+`RailShape` is a polygon whose every corner is `addArc(tangent1End:tangent2End:radius:)`. Concave fillets
+(where the slab meets the screen edge and where the card meets the rail) and convex corners come from the
+same call. Its five parameters (rail width, top, bottom, card extent, card centre) form
+`animatableData`, so SwiftUI interpolates the outline itself. The card's height grows with its extent, so
+it emerges as a droplet. Near the ends, `RailLayout.railSpan(withCardAt:)` stretches the rail so the
+fillets never collide with its caps.
+
+## Log index
+
+`LogUsageStore` (an actor) keeps an index of hour × model aggregates plus a byte cursor per file.
+
+- Files are memory-mapped. Lines are found with `memchr`, and a `memmem` marker check runs before any
+  JSON parse.
+- Files are scanned in parallel (`concurrentPerform`) and merged in a fixed order, so de-duplication is
+  deterministic. Claude Code writes one line per streamed block, so events are de-duplicated by a
+  64-bit FNV-1a hash of `message.id|requestId`.
+- On first sight of a file larger than 8 MB, a timestamp binary search skips everything older than the
+  32-day window.
+- Partial trailing lines (a CLI mid-write) wait for their newline. Truncated or replaced files are
+  detected by size and inode.
+- Codex re-emits identical `token_count` events, so usage is counted only when the running total moves.
+  OpenAI's cached input is a subset of input and is split out.
+- The index stores no message content. It is saved as a binary plist with 0600 permissions under
+  `~/Library/Application Support/Tokenrail`.
+
+## Testing
+
+`swift test` covers pricing and prefix matching, naming, timestamp parsing, periods across time zones,
+preference decoding and sanitising, file permissions, demo fidelity to the reference design, API fixture
+parsing (cents vs dollars, cached subsets), header and URL hygiene, and the indexer: dedupe, incremental
+append, partial lines, window pruning, persistence and resume, Codex totals, and the binary-search seek.
+
+`Tokenrail --snapshot <dir>` renders every UI state offscreen with `ImageRenderer`, which gives visual
+checks without needing the screen.
