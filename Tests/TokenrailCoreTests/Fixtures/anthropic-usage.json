@@ -1,0 +1,1 @@
+{"data":[{"starting_at":"2026-12-15T00:00:00Z","ending_at":"2026-12-16T00:00:00Z","group":{"model":"claude-sonnet-5-5"},"usage":{"uncached_input_tokens":1000,"cache_creation":{"ephemeral_1h_input_tokens":10,"ephemeral_5m_input_tokens":20},"cache_read_input_tokens":3000,"output_tokens":400,"total_tokens":4430,"requests":3}}],"has_more":false,"next_page":null}
