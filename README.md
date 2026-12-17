@@ -20,7 +20,7 @@ with what you've spent and what's left. Move away and everything tucks back into
   The outline itself morphs (it isn't a crossfade): the card swells from a droplet, slides between rings,
   and stretches the rail when it opens near the ends.
 - **Microinteractions.** Rings fill in a stagger with a glowing tip, and a white overflow lap appears when
-  you're over budget. Numbers roll with `numericText`. The Claude glyph spins while hovered. Force Touch
+  you're over budget. Numbers roll with `numericText`. The Claude mark spins while hovered. Force Touch
   haptics tick as you move between rings and confirm a pin or a save. The gear turns as the settings
   sheet unfolds from it.
 - **Three data modes.**
@@ -85,3 +85,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).
 ## License
 
 MIT © dloopy
+
+The OpenAI, Claude and Gemini marks are trademarks of OpenAI, Anthropic and Google. They are used
+only to identify which service a ring tracks; this project isn't affiliated with or endorsed by them.
+The vector path data comes from [Simple Icons](https://simpleicons.org) (CC0 1.0).

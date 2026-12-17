@@ -3,7 +3,7 @@
 ```
 Sources/
 ├── TokenrailCore/            UI-free domain layer (100% unit-testable)
-│   ├── Model/                Preferences, Tracker, TokenCounts/TokenRates, PriceBook,
+│   ├── Model/                BrandMark, Preferences, Tracker, TokenCounts/TokenRates, PriceBook,
 │   │                         ModelNaming, UsagePeriod, TrackerReading + ReadingBuilder
 │   ├── Sources/              UsageSource implementations
 │   │   ├── DemoAndManualSources.swift
@@ -11,7 +11,8 @@ Sources/
 │   │   ├── LogUsageStore.swift     incremental, parallel, persisted log index (actor)
 │   │   ├── AdminAPIClients.swift   Anthropic analytics + OpenAI costs/usage
 │   │   └── LiveUsageSource.swift   routes each tracker to its connector
-│   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore
+│   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore,
+│                             SVGPath (path-data parser for the brand marks)
 └── Tokenrail/                AppKit + SwiftUI shell
     ├── App/                  main (AppDelegate, status item), EdgePanel + EdgeController,
     │                         Platform (Keychain, login item, hotkey, haptics), Snapshot, Diagnostics

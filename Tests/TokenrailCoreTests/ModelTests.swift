@@ -153,3 +153,39 @@ struct SecretTests {
         #expect(redacted == "sk-ant…1234")
     }
 }
+
+@Suite("SVG path & brand marks")
+struct SVGPathTests {
+    @Test func parsesCompactSyntaxAndArcs() throws {
+        let path = try SVGPath.parse("M0 0h10v10H0zm2.5.5a1 1 0 01.5.5l-1-1")
+        let box = path.boundingBoxOfPath
+        #expect(abs(box.minX) < 0.001 && abs(box.maxX - 10) < 0.001)
+        #expect(abs(box.maxY - 10) < 0.001)
+    }
+
+    @Test func arcReachesItsEndpoint() throws {
+        // Half circle of radius 5 from (0,5) to (10,5) bulging upwards.
+        let path = try SVGPath.parse("M0 5A5 5 0 0 1 10 5")
+        #expect(abs(path.currentPoint.x - 10) < 0.0001)
+        #expect(abs(path.boundingBoxOfPath.minY) < 0.05)
+    }
+
+    @Test func rejectsGarbage() {
+        #expect(throws: SVGPath.ParseError.self) { try SVGPath.parse("M0 0 L x") }
+        #expect(throws: SVGPath.ParseError.self) { try SVGPath.parse("10 10") }
+    }
+
+    @Test(arguments: BrandMark.allCases)
+    func brandMarksFitTheirBox(_ mark: BrandMark) throws {
+        let box = try SVGPath.parse(mark.pathData).boundingBoxOfPath
+        #expect(!box.isEmpty)
+        #expect(box.minX >= -0.01 && box.minY >= -0.01)
+        #expect(box.maxX <= 24.01 && box.maxY <= 24.01)
+        #expect(box.width > 20 && box.height > 20)
+    }
+
+    @Test func providersMapToMarks() {
+        #expect(BrandMark(provider: .anthropic) == .claude)
+        #expect(BrandMark(provider: .custom) == nil)
+    }
+}
