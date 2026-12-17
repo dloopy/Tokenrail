@@ -35,4 +35,7 @@ scripts/build-app.sh [--install]              # release .app (hardened runtime, 
 - Codex `cached_input_tokens` ⊂ `input_tokens`. Anthropic analytics `amount` is in **cents**, OpenAI's in dollars.
 - Antigravity reports **quota fractions, not money or tokens**, and proto3 JSON drops zeros: a missing
   `remainingFraction` next to a `resetTime` means 0 left. Quota readings stay out of money totals.
-- The card's height depends on its rows: change `DetailCard.lines(for:)` and the outline follows via `RailLayout.cardRows`.
+- The card's height comes from `DetailCard.height(for:)` (rows + context line); `RailLayout.cardHeight` follows it.
+- Codex writes `*.jsonl.zst` now (decoded via vendored `CZstd`). Its `rate_limits` ride on token_count
+  refreshes that repeat totals: parse limits before the dedupe check.
+- Live budgets default to the typical active day (`autoBudget`). Only fixed budgets turn a ring "over".

@@ -12,8 +12,8 @@ with what you've spent and what's left. Move away and everything tucks back into
 </p>
 
 <p align="center">
-  <img src="docs/images/live-models.png" width="360" alt="Live mode: Claude Code card split by model">
-  <img src="docs/images/live-quota.png" width="360" alt="Live mode: Antigravity quota card">
+  <img src="docs/images/live-models-7d.png" width="360" alt="Live mode: Claude Code over 7 days, split by model, against a typical week">
+  <img src="docs/images/live-top.png" width="360" alt="Live mode: Codex card with plan limits and models">
 </p>
 
 ## Features
@@ -33,12 +33,19 @@ with what you've spent and what's left. Move away and everything tucks back into
     (€0.58 / €2.44 / €2.60).
   - **Manual:** your typical daily token mix multiplied by each model's rates.
   - **Live feed:**
-    - **Claude Code logs** (`~/.claude/projects`) and **Codex CLI logs** (`~/.codex/sessions`), indexed
-      locally. Costs are API-equivalent at published list prices.
+    - **Claude Code logs** (`~/.claude/projects`) and **Codex logs** (`~/.codex/sessions`, plain or
+      zstd-compressed), indexed locally. Costs are API-equivalent at published list prices.
+    - **Codex plan limits** (5-hour and weekly), read from the same logs. When they're known, the Codex
+      ring shows the tightest one, since that's what actually stops you.
     - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
       Keychain. These figures are billed amounts.
     - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The
       Google ring then shows the share of your allowance used, and the card shows the time until it resets.
+- **Numbers that explain themselves.** Each Live card says what its ring measures ("Ring: 13% of a
+  typical day", "Ring shows the tightest limit"). Without a budget of your own, local-log rings compare
+  against your **typical active day** over the last 30 days, so a ring reads "a normal day" out of the box
+  instead of a few euros of demo budget. A **period chip** in the card header steps through Today, 7 days
+  and 30 days.
 - **Every model, not just one.** In Live mode each card lists the models behind its ring (Claude Fable,
   Opus, Sonnet… or each Gemini quota) with their spend and a share bar. The card grows to fit, and the
   *Token costs* table shows the same split.
@@ -76,8 +83,9 @@ The menu bar shows a small ring icon with Settings, Refresh Now and Quit.
 2. Under **Sources**, choose **Claude Code** / **Codex CLI** (local), **Antigravity** (local; keep the
    Antigravity app or `agy` running), or **Admin API** (paste an `sk-ant-admin…` or `sk-admin-…` key; it
    goes straight into the Keychain).
-3. Set a realistic **Budget / day** under **Token costs → Edit rates and token mix**. Heavy agentic use
-   easily runs tens of euros a day at API prices.
+3. Optional: rings compare against your typical day by default. To use a fixed amount instead, turn off
+   **Budget follows my typical day** under **Token costs → Edit rates and token mix** and set
+   **Budget / day**.
 
 Local-log numbers are *API-equivalent*. If you're on a subscription plan, they show what the same work
 would cost at list price, not what you were billed. Antigravity reports a share of your plan's allowance,

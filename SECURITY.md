@@ -48,7 +48,10 @@ design goal is that neither can leak, whether through the app, its files, or its
 - Swift 6 strict concurrency (data-race safety checked at compile time).
 - Hardened runtime and no entitlements requested. The build is ad-hoc signed for local use. Because each
   rebuild changes the signature, macOS may ask once to let the new build read the Keychain item.
-- No analytics, telemetry, auto-update or third-party dependencies.
+- No analytics, telemetry or auto-update. The only third-party code is the decompression half of
+  Zstandard 1.6.0 (BSD), vendored unmodified in `Sources/CZstd` from the official release (SHA-256 recorded
+  in its README) to read Codex's compressed logs. Decoded output is capped at 1 GiB per file, and corrupt
+  input is rejected.
 
 ## Reporting
 

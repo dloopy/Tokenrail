@@ -56,8 +56,11 @@ struct SidebarView: View {
                 DetailCard(
                     reading: readings[cardIndex],
                     currency: model.settings.currency.code,
+                    period: model.settings.period,
+                    isLive: model.settings.dataMode == .live,
                     isPinned: model.settings.pinnedTrackerID == readings[cardIndex].id,
-                    onPin: { model.togglePin(readings[cardIndex].id) }
+                    onPin: { model.togglePin(readings[cardIndex].id) },
+                    onCyclePeriod: { model.cyclePeriod() }
                 )
                 .frame(width: rect.width, height: rect.height)
                 .position(x: rect.midX, y: rect.midY)

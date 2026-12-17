@@ -1,14 +1,13 @@
 import Foundation
 
 public enum Format {
-    /// "€2.44", "€12.9", "€1,204". Symbol first, as on the rail.
+    /// "€2.44", "€12.90", "€129", "€1,204". Symbol first, as on the rail.
     public static func money(_ value: Double, currency: CurrencyCode) -> String {
         let v = value.isFinite ? value : 0
         let abs = Swift.abs(v)
         let digits: Int
         switch abs {
-        case ..<100: digits = 2
-        case ..<1_000: digits = 1
+        case ..<99.995: digits = 2
         default: digits = 0
         }
         let number = v.formatted(

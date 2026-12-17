@@ -43,9 +43,12 @@ public enum LogKind: String, Codable, CaseIterable, Sendable {
 public struct CodexFileState: Codable, Equatable, Sendable {
     public var model: String?
     public var lastTotal: Int64?
-    public init(model: String? = nil, lastTotal: Int64? = nil) {
+    /// Newest plan-limit snapshot seen in this file.
+    public var limits: PlanLimits?
+    public init(model: String? = nil, lastTotal: Int64? = nil, limits: PlanLimits? = nil) {
         self.model = model
         self.lastTotal = lastTotal
+        self.limits = limits
     }
 }
 
@@ -108,10 +111,18 @@ public enum LogLineParser {
         }
         guard type == "event_msg",
               payload["type"] as? String == "token_count",
-              let info = payload["info"] as? [String: Any],
-              let last = info["last_token_usage"] as? [String: Any],
               let stamp = object["timestamp"] as? String,
               let timestamp = ISOTimestamp.parse(Array(stamp.utf8))
+        else { return nil }
+
+        // Rate-limit refreshes repeat the same totals, so read limits first.
+        if let limits = planLimits(payload["rate_limits"], at: timestamp),
+           limits.observedAt >= state.limits?.observedAt ?? 0 {
+            state.limits = limits
+        }
+
+        guard let info = payload["info"] as? [String: Any],
+              let last = info["last_token_usage"] as? [String: Any]
         else { return nil }
 
         if let total = info["total_token_usage"] as? [String: Any] {
@@ -131,6 +142,23 @@ public enum LogLineParser {
         )
         guard !tokens.isZero else { return nil }
         return LogUsageEvent(timestamp: timestamp, model: state.model ?? "gpt", tokens: tokens, dedupeKey: nil)
+    }
+
+    /// `{"primary":{"used_percent":4.0,"window_minutes":300,"resets_at":…},
+    ///   "secondary":{…},"plan_type":"plus"}`
+    static func planLimits(_ value: Any?, at timestamp: Double) -> PlanLimits? {
+        guard let limits = value as? [String: Any] else { return nil }
+        let windows: [PlanLimits.Window] = ["primary", "secondary"].compactMap { key in
+            guard let window = limits[key] as? [String: Any],
+                  let used = (window["used_percent"] as? NSNumber)?.doubleValue,
+                  let minutes = (window["window_minutes"] as? NSNumber)?.intValue, minutes > 0
+            else { return nil }
+            let reset = (window["resets_at"] as? NSNumber)?.doubleValue
+                ?? (window["resets_in_seconds"] as? NSNumber).map { timestamp + $0.doubleValue }
+            return PlanLimits.Window(usedPercent: used, windowMinutes: minutes, resetsAt: reset)
+        }
+        guard !windows.isEmpty else { return nil }
+        return PlanLimits(observedAt: timestamp, windows: windows, planType: limits["plan_type"] as? String)
     }
 
     // MARK: Helpers

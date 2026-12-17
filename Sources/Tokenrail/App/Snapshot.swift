@@ -29,38 +29,43 @@ enum SnapshotMode {
             return model
         }
 
-        // Live mode with a fixed, plausible sample: several Claude models, an
-        // idle Codex, and Antigravity quotas.
+        // Live mode with fixed samples shaped like real data: Codex with plan
+        // limits, Claude Code measured against a typical day, Antigravity quotas.
         let now = Date()
-        let liveOutcomes: [String: TrackerOutcome] = [
-            "openai": .sample(UsageSample(
-                tokens: TokenCounts(input: 210_000, output: 31_000, cacheRead: 650_000), costUSD: 1.12,
-                models: [ModelUsage(model: "gpt-6.2-sol", costUSD: 0.86), ModelUsage(model: "gpt-6.3-astra", costUSD: 0.26)],
-                series: [0, 0, 0.1, 0.3, 0.2, 0.4, 0.12], isEstimate: true, sourceLabel: "Local logs · API-equivalent"
-            )),
-            "anthropic": .sample(UsageSample(
-                tokens: TokenCounts(input: 1_200_000, output: 240_000, cacheWrite5m: 600_000, cacheRead: 7_000_000), costUSD: 3.02,
-                models: [
-                    ModelUsage(model: "claude-fable-5-2", costUSD: 1.64),
-                    ModelUsage(model: "claude-opus-5-5", costUSD: 0.98),
-                    ModelUsage(model: "claude-sonnet-5-5", costUSD: 0.31),
-                    ModelUsage(model: "claude-haiku-5-5", costUSD: 0.06),
-                    ModelUsage(model: "claude-sonnet-4-5", costUSD: 0.03),
-                ],
-                series: [0.1, 0.3, 0.2, 0.6, 0.9, 0.5, 0.42], isEstimate: true, sourceLabel: "Local logs · API-equivalent"
-            )),
-            "google": .sample(UsageSample(
-                tokens: .zero, costUSD: 0,
-                quotas: [
-                    QuotaUsage(label: "Gemini 4 Hydrogen", usedFraction: 0.38, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600)),
-                    QuotaUsage(label: "Gemini 4 Neon", usedFraction: 0.12, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600)),
-                ],
-                isEstimate: false, sourceLabel: "Antigravity · plan quota", hasTokenCounts: false
-            )),
-        ]
-        func liveModel(hover id: String?, configure: (inout Preferences) -> Void = { _ in }) -> AppModel {
-            let m = makeModel { $0.autoHide = false; $0.dataMode = .live; configure(&$0) }
-            m.loadForSnapshot(liveOutcomes)
+        let codex = UsageSample(
+            tokens: TokenCounts(input: 210_000, output: 31_000, cacheRead: 650_000), costUSD: 1.12,
+            models: [ModelUsage(model: "gpt-6.2-sol", costUSD: 0.86), ModelUsage(model: "gpt-6.2-astra", costUSD: 0.26)],
+            quotas: [
+                QuotaUsage(label: "5-hour limit", usedFraction: 0.04, resetsAt: now.addingTimeInterval(2 * 3_600 + 600)),
+                QuotaUsage(label: "Weekly limit", usedFraction: 0.30, resetsAt: now.addingTimeInterval(3 * 86_400 + 4 * 3_600)),
+            ],
+            series: [0, 0, 0.1, 0.3, 0.2, 0.4, 0.12], isEstimate: true,
+            sourceLabel: "Local logs · API prices", typicalDailyUSD: 4.71
+        )
+        let antigravity = UsageSample(
+            tokens: .zero, costUSD: 0,
+            quotas: [QuotaUsage(label: "Gemini 4 Hydrogen", usedFraction: 0.38, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600))],
+            isEstimate: false, sourceLabel: "Antigravity · plan quota", hasTokenCounts: false, hasCost: false
+        )
+        let claudeToday = UsageSample(
+            tokens: TokenCounts(input: 1_200_000, output: 240_000, cacheWrite5m: 600_000, cacheRead: 21_000_000), costUSD: 10.99,
+            models: [ModelUsage(model: "claude-opus-5-5", costUSD: 10.99)],
+            series: [0, 0, 0, 0, 0, 0, 0, 1.2, 3.1, 4.2, 2.49], isEstimate: true,
+            sourceLabel: "Local logs · API prices", typicalDailyUSD: 83.74
+        )
+        let claudeWeek = UsageSample(
+            tokens: TokenCounts(input: 40_000_000, output: 6_000_000, cacheRead: 1_000_000_000), costUSD: 563.98,
+            models: [
+                ModelUsage(model: "claude-fable-5-2", costUSD: 363.51),
+                ModelUsage(model: "claude-opus-5-5", costUSD: 200.46),
+                ModelUsage(model: "claude-haiku-5-5", costUSD: 0.01),
+            ],
+            series: [60, 95, 120, 70, 88, 120, 11], isEstimate: true,
+            sourceLabel: "Local logs · API prices", typicalDailyUSD: 83.74
+        )
+        func liveModel(hover id: String?, period: UsagePeriod = .today, claude: UsageSample = claudeToday) -> AppModel {
+            let m = makeModel { $0.autoHide = false; $0.dataMode = .live; $0.period = period }
+            m.loadForSnapshot(["openai": .sample(codex), "anthropic": .sample(claude), "google": .sample(antigravity)])
             m.isExpanded = true
             if let id { m.hover(id) }
             return m
@@ -68,6 +73,7 @@ enum SnapshotMode {
 
         let scenes: [(String, AppModel)] = [
             ("live-models", liveModel(hover: "anthropic")),
+            ("live-models-7d", liveModel(hover: "anthropic", period: .last7Days, claude: claudeWeek)),
             ("live-quota", liveModel(hover: "google")),
             ("live-top", liveModel(hover: "openai")),
             ("live-costs", {

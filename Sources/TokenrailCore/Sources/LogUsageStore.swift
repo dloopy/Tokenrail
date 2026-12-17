@@ -33,9 +33,13 @@ public actor LogUsageStore {
     }
 
     struct Cursor: Codable, Equatable {
+        /// Bytes consumed. For compressed files, in decompressed bytes.
         var offset: UInt64
         var fileID: UInt64
         var codex: CodexFileState?
+        /// Compressed files: on-disk size when last decoded. They can't be
+        /// read from an offset, so any growth means decoding them again.
+        var sourceSize: UInt64?
     }
 
     struct State: Codable {
@@ -132,6 +136,14 @@ public actor LogUsageStore {
         saveToDisk()
     }
 
+    /// Newest plan-limit snapshot across indexed files of `kind`.
+    public func planLimits(kind: LogKind) -> PlanLimits? {
+        let prefix = "\(kind.rawValue):"
+        return state.cursors.lazy.filter { $0.key.hasPrefix(prefix) }
+            .compactMap { $0.value.codex?.limits }
+            .max { $0.observedAt < $1.observedAt }
+    }
+
     /// Aggregated buckets of `kind` whose hour overlaps `interval`.
     public func buckets(kind: LogKind, in interval: DateInterval) -> [UsageBucket] {
         let first = Int32(floor(interval.start.timeIntervalSince1970 / 3_600))
@@ -177,6 +189,13 @@ extension LogUsageStore {
             var url: URL
             var size: UInt64
             var fileID: UInt64
+            var isCompressed: Bool { url.pathExtension == "zst" }
+        }
+
+        /// Bytes still to read for `job` given its cursor.
+        static func pending(_ job: Job, _ cursor: Cursor) -> UInt64 {
+            if job.isCompressed { return job.size == cursor.sourceSize ? 0 : job.size }
+            return job.size > cursor.offset ? job.size - cursor.offset : 0
         }
 
         /// Files are scanned in parallel (each file is independent and the
@@ -191,12 +210,13 @@ extension LogUsageStore {
             var total: UInt64 = 0
             for job in jobs {
                 var cursor = state.cursors[cursorKey(job)] ?? Cursor(offset: 0, fileID: job.fileID, codex: nil)
-                if cursor.fileID != job.fileID || cursor.offset > job.size {
+                let shrunk = job.isCompressed ? (cursor.sourceSize ?? 0) > job.size : cursor.offset > job.size
+                if cursor.fileID != job.fileID || shrunk {
                     // Replaced or truncated: start over for this path.
                     cursor = Cursor(offset: 0, fileID: job.fileID, codex: nil)
                 }
                 initial.append(cursor)
-                if job.size > cursor.offset { total += job.size - cursor.offset }
+                total += pending(job, cursor)
             }
             progress?(Progress(fraction: 0, isInitialIndex: isInitial))
 
@@ -206,13 +226,13 @@ extension LogUsageStore {
             DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
                 let job = jobs[index]
                 var cursor = starts[index]
-                let before = cursor.offset
-                guard job.size > before else {
+                let work = Scanner.pending(job, cursor)
+                guard work > 0 else {
                     results.store(index, cursor: cursor, events: [])
                     return
                 }
                 let events = autoreleasepool { scanFile(job, since: since, cursor: &cursor) }
-                let fraction = results.store(index, cursor: cursor, events: events, bytes: job.size - before, of: pending)
+                let fraction = results.store(index, cursor: cursor, events: events, bytes: work, of: pending)
                 if let fraction { progress?(Progress(fraction: min(fraction, 1), isInitialIndex: isInitial)) }
             }
 
@@ -270,7 +290,8 @@ extension LogUsageStore {
             ) else { return [] }
 
             var jobs: [Job] = []
-            for case let url as URL in enumerator where url.pathExtension == "jsonl" {
+            for case let url as URL in enumerator
+            where url.pathExtension == "jsonl" || url.lastPathComponent.hasSuffix(".jsonl.zst") {
                 guard let values = try? url.resourceValues(forKeys: Set(keys)),
                       values.isRegularFile == true, values.isSymbolicLink != true,
                       let modified = values.contentModificationDate,
@@ -285,7 +306,15 @@ extension LogUsageStore {
         }
 
         static func scanFile(_ job: Job, since: Double, cursor: inout Cursor) -> [LogUsageEvent] {
-            guard let data = try? Data(contentsOf: job.url, options: [.alwaysMapped]) else { return [] }
+            guard let mapped = try? Data(contentsOf: job.url, options: [.alwaysMapped]) else { return [] }
+            let data: Data
+            if job.isCompressed {
+                guard let decoded = try? mapped.withUnsafeBytes({ try Zstd.decompress($0) }) else { return [] }
+                data = decoded
+                cursor.sourceSize = job.size
+            } else {
+                data = mapped
+            }
             var found: [LogUsageEvent] = []
             let markers = job.kind.markers
             var codexState = cursor.codex ?? CodexFileState()

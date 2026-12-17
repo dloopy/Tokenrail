@@ -300,30 +300,24 @@ private struct CostsTab: View {
                             Text(reading.title).lineLimit(1)
                         }
                         cell(reading.state == .ready ? Format.percent(reading.fraction) : "—")
-                        if reading.isQuota {
-                            cell("quota").foregroundStyle(Theme.tertiaryText)
-                            cell(reading.bindingQuota?.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "—")
-                        } else {
+                        if reading.hasCost {
                             cell(Format.money(reading.spent, currency: code))
                             cell(Format.money(reading.left, currency: code))
+                        } else {
+                            cell("—").foregroundStyle(Theme.tertiaryText)
+                            cell(reading.bindingQuota?.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "—")
                         }
                     }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.primaryText)
 
-                    // Per-model split: share of the tracker's spend, or each quota.
-                    ForEach(DetailCard.lines(for: reading, currency: code)) { line in
-                        GridRow {
-                            Text(line.name)
-                                .lineLimit(1)
-                                .padding(.leading, 22)
-                            // Each model's share of the budget, so the rows add up to the tracker's figure.
-                            cell(reading.isQuota ? line.value : Format.percent(reading.fraction * line.fill))
-                            cell(reading.isQuota ? "" : line.value)
-                            cell("")
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Theme.secondaryText)
+                    // Plan limits (used, time to reset), then each model's spend.
+                    ForEach(reading.quotas) { quota in
+                        subRow(quota.name, used: Format.percent(quota.used), spent: "",
+                               left: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "")
+                    }
+                    ForEach(reading.models.prefix(6)) { line in
+                        subRow(line.name, used: "", spent: Format.money(line.spent, currency: code), left: "")
                     }
                 }
                 Divider().overlay(Theme.hairline).gridCellColumns(4)
@@ -353,8 +347,21 @@ private struct CostsTab: View {
         switch model.settings.dataMode {
         case .demo: "Demo estimates use \(Format.multiplier(model.settings.demoRateMultiplier)) example rates by default."
         case .manual: "Manual estimates: your daily token mix × each model's rates."
-        case .live: "Local CLI history is priced at public API rates (API-equivalent). Admin API figures are billed amounts and can lag a few hours. Antigravity reports quota used, not money, so it's left out of the total."
+        case .live: "Used is what each ring shows: the tightest plan limit when the tool reports one (Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it's what the work would have cost, not what you paid."
         }
+    }
+
+    private func subRow(_ name: String, used: String, spent: String, left: String) -> some View {
+        GridRow {
+            Text(name)
+                .lineLimit(1)
+                .padding(.leading, 22)
+            cell(used)
+            cell(spent)
+            cell(left)
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(Theme.secondaryText)
     }
 
     private func header(_ text: String) -> some View {
@@ -411,9 +418,28 @@ private struct RateEditor: View {
                             .labelsHidden()
                             .fixedSize()
                     }
+                    if model.draft.dataMode == .live, tracker.connector.readsLogs {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Budget follows my typical day")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Theme.primaryText)
+                                Text("Average active day over the last 30 days")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Theme.tertiaryText)
+                            }
+                            Spacer()
+                            Toggle("Budget follows my typical day", isOn: $tracker.autoBudget)
+                                .toggleStyle(PillToggleStyle())
+                                .labelsHidden()
+                                .fixedSize()
+                        }
+                    }
                     Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                         GridRow {
-                            NumberField(title: "Budget / day", value: $tracker.dailyBudget, suffix: symbol)
+                            let auto = model.draft.dataMode == .live && tracker.connector.readsLogs && tracker.autoBudget
+                            NumberField(title: auto ? "Fallback / day" : "Budget / day", value: $tracker.dailyBudget, suffix: symbol)
+                                .opacity(auto ? 0.5 : 1)
                             NumberField(title: "Input / 1M", value: $tracker.rates.input, suffix: "$", fractionDigits: 3)
                             NumberField(title: "Output / 1M", value: $tracker.rates.output, suffix: "$", fractionDigits: 3)
                         }

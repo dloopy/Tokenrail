@@ -30,6 +30,59 @@ public struct QuotaUsage: Equatable, Sendable {
     }
 }
 
+/// A subscription's rolling usage limits as last reported by a CLI (Codex
+/// logs a snapshot with every token count).
+public struct PlanLimits: Codable, Equatable, Sendable {
+    public struct Window: Codable, Equatable, Sendable {
+        /// 0 … 100 as reported.
+        public var usedPercent: Double
+        public var windowMinutes: Int
+        /// Seconds since 1970.
+        public var resetsAt: Double?
+
+        public init(usedPercent: Double, windowMinutes: Int, resetsAt: Double?) {
+            self.usedPercent = usedPercent.isFinite ? min(max(usedPercent, 0), 100) : 0
+            self.windowMinutes = max(0, windowMinutes)
+            self.resetsAt = resetsAt
+        }
+
+        /// "5-hour limit", "Weekly limit", "Daily limit"…
+        public var title: String {
+            switch windowMinutes {
+            case 10_080: return "Weekly limit"
+            case 1_440: return "Daily limit"
+            case let m where m >= 60 && m % 60 == 0: return "\(m / 60)-hour limit"
+            case let m: return "\(m)-minute limit"
+            }
+        }
+    }
+
+    /// When the snapshot was logged, seconds since 1970.
+    public var observedAt: Double
+    public var windows: [Window]
+    public var planType: String?
+
+    public init(observedAt: Double, windows: [Window], planType: String?) {
+        self.observedAt = observedAt
+        self.windows = windows
+        self.planType = planType
+    }
+
+    /// Quotas as of `now`. A window whose reset time has passed since the
+    /// snapshot has started over, so it reads 0% until the CLI reports again.
+    public func quotas(now: Date) -> [QuotaUsage] {
+        windows.sorted { $0.windowMinutes < $1.windowMinutes }.map { window in
+            let reset = window.resetsAt.map { Date(timeIntervalSince1970: $0) }
+            let expired = reset.map { $0 <= now } ?? false
+            return QuotaUsage(
+                label: window.title,
+                usedFraction: expired ? 0 : window.usedPercent / 100,
+                resetsAt: expired ? nil : reset
+            )
+        }
+    }
+}
+
 /// Usage for one tracker over one period, as produced by a `UsageSource`.
 public struct UsageSample: Equatable, Sendable {
     public var tokens: TokenCounts
@@ -49,14 +102,22 @@ public struct UsageSample: Equatable, Sendable {
     public var sourceLabel: String
     /// Whether `tokens` is meaningful (cost-only APIs may not report tokens).
     public var hasTokenCounts: Bool
+    /// Whether `costUSD` is meaningful (quota-only sources report no money).
+    public var hasCost: Bool
+    /// Average spend on an active day over the 30 days before today, USD.
+    /// Used as the automatic budget.
+    public var typicalDailyUSD: Double?
 
     /// Raw model id that accounts for most of the cost, if known.
     public var topModel: String? { models.first?.model }
 
     public init(
         tokens: TokenCounts, costUSD: Double, models: [ModelUsage] = [], quotas: [QuotaUsage] = [],
-        series: [Double] = [], isEstimate: Bool, sourceLabel: String, hasTokenCounts: Bool = true
+        series: [Double] = [], isEstimate: Bool, sourceLabel: String, hasTokenCounts: Bool = true,
+        hasCost: Bool = true, typicalDailyUSD: Double? = nil
     ) {
+        self.hasCost = hasCost
+        self.typicalDailyUSD = typicalDailyUSD.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         self.tokens = tokens
         self.costUSD = costUSD.isFinite ? max(0, costUSD) : 0
         self.models = models.sorted { $0.costUSD != $1.costUSD ? $0.costUSD > $1.costUSD : $0.model < $1.model }

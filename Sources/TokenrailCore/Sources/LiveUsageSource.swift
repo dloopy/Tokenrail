@@ -39,7 +39,7 @@ public struct LiveUsageSource: UsageSource {
         return await withTaskGroup(of: (String, TrackerOutcome).self) { group in
             for tracker in trackers {
                 group.addTask {
-                    (tracker.id, await outcome(for: tracker, period: period, interval: interval, starts: starts))
+                    (tracker.id, await outcome(for: tracker, period: period, interval: interval, starts: starts, now: now, calendar: calendar))
                 }
             }
             var result: [String: TrackerOutcome] = [:]
@@ -48,7 +48,9 @@ public struct LiveUsageSource: UsageSource {
         }
     }
 
-    private func outcome(for tracker: Tracker, period: UsagePeriod, interval: DateInterval, starts: [Date]) async -> TrackerOutcome {
+    private func outcome(
+        for tracker: Tracker, period: UsagePeriod, interval: DateInterval, starts: [Date], now: Date, calendar: Calendar
+    ) async -> TrackerOutcome {
         switch tracker.connector {
         case .none:
             var sample = ManualUsageSource.sample(for: tracker, period: period)
@@ -59,14 +61,22 @@ public struct LiveUsageSource: UsageSource {
             let kind: LogKind = tracker.connector == .claudeCodeLogs ? .claudeCode : .codex
             guard await store.rootExists(kind) else { return .failure(.logsMissing(kind.defaultRoot)) }
             let buckets = await store.buckets(kind: kind, in: interval)
-            return .sample(Self.aggregate(buckets, tracker: tracker, period: period, interval: interval, starts: starts))
+            var sample = Self.aggregate(buckets, tracker: tracker, period: period, interval: interval, starts: starts)
+            let today = calendar.startOfDay(for: now)
+            let history = DateInterval(start: calendar.date(byAdding: .day, value: -30, to: today) ?? today, end: today.addingTimeInterval(-1))
+            sample.typicalDailyUSD = Self.typicalDay(await store.buckets(kind: kind, in: history), tracker: tracker, calendar: calendar)
+            if let limits = await store.planLimits(kind: kind) {
+                sample.quotas = limits.quotas(now: now)
+                sample.sourceLabel = "Local logs · API prices"
+            }
+            return .sample(sample)
 
         case .antigravity:
             do {
                 let quotas = try await fetchQuotas()
                 return .sample(UsageSample(
                     tokens: .zero, costUSD: 0, quotas: quotas, isEstimate: false,
-                    sourceLabel: "Antigravity · plan quota", hasTokenCounts: false
+                    sourceLabel: "Antigravity · plan quota", hasTokenCounts: false, hasCost: false
                 ))
             } catch let error as UsageError {
                 return .failure(error)
@@ -87,6 +97,20 @@ public struct LiveUsageSource: UsageSource {
                 return .failure(.network("Can't reach the provider"))
             }
         }
+    }
+
+    /// Mean spend per active day (a day with any usage), so idle days don't
+    /// make a normal working day look like a spike.
+    static func typicalDay(_ buckets: [UsageBucket], tracker: Tracker, calendar: Calendar) -> Double? {
+        let fallback = tracker.rates.sanitized()
+        var byDay: [Date: Double] = [:]
+        for bucket in buckets {
+            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(bucket.hour) * 3_600))
+            byDay[day, default: 0] += (PriceBook.rates(forModel: bucket.model) ?? fallback).cost(of: bucket.tokens)
+        }
+        let active = byDay.values.filter { $0 > 0.005 }
+        guard !active.isEmpty else { return nil }
+        return active.reduce(0, +) / Double(active.count)
     }
 
     /// Prices log buckets: published model rates first, tracker rates otherwise.
@@ -116,7 +140,7 @@ public struct LiveUsageSource: UsageSource {
             models: byModel.values.filter { $0.costUSD > 0 || $0.tokens.total > 0 },
             series: series,
             isEstimate: true,
-            sourceLabel: "Local logs · API-equivalent"
+            sourceLabel: "Local logs · API prices"
         )
     }
 

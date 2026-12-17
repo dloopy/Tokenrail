@@ -84,8 +84,10 @@ final class AppModel {
 
     func layout(for size: CGSize) -> RailLayout {
         let index = activeCardIndex ?? lastCardIndex
-        let rows = readings.indices.contains(index) ? DetailCard.lines(for: readings[index], currency: settings.currency.code).count : 0
-        return RailLayout(panelSize: size, count: max(readings.count, 1), position: railPosition, cardRows: rows)
+        let height = readings.indices.contains(index)
+            ? DetailCard.height(for: readings[index], currency: settings.currency.code, period: settings.period, isLive: settings.dataMode == .live)
+            : RailLayout.cardBaseHeight
+        return RailLayout(panelSize: size, count: max(readings.count, 1), position: railPosition, cardHeight: height)
     }
 
     var hasUnsavedChanges: Bool { draft.sanitized() != settings }
@@ -239,6 +241,18 @@ final class AppModel {
         Haptics.confirm()
         withAnimation(Theme.snappy) { persistImmediate(next) }
         if let index = readings.firstIndex(where: { $0.id == id }) { lastCardIndex = index }
+    }
+
+    /// Today → 7 days → 30 days → Today, from the card's period chip.
+    func cyclePeriod() {
+        let all = UsagePeriod.allCases
+        let index = all.firstIndex(of: settings.period) ?? 0
+        var next = settings
+        next.period = all[(index + 1) % all.count]
+        Haptics.tick()
+        withAnimation(Theme.snappy) { persistImmediate(next) }
+        draft.period = next.period
+        refresh(force: true)
     }
 
     func openSettings(_ tab: SettingsTab? = nil) {

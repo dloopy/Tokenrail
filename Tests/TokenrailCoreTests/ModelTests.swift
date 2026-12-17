@@ -122,7 +122,7 @@ struct PeriodTests {
 struct FormattingTests {
     @Test func money() {
         #expect(Format.money(2.44, currency: .eur) == "€2.44")
-        #expect(Format.money(129.37, currency: .usd) == "$129.4")
+        #expect(Format.money(129.37, currency: .usd) == "$129")
         #expect(Format.money(1995.3, currency: .gbp) == "£1,995")
         #expect(Format.money(.nan, currency: .eur) == "€0.00")
     }

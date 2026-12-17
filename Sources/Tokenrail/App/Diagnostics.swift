@@ -29,10 +29,13 @@ enum Diagnostics {
                 switch outcomes[tracker.id] {
                 case .sample(let s):
                     let name = tracker.connector.sourceName ?? tracker.name
-                    if s.quotas.isEmpty {
+                    if s.hasCost {
                         print("  \(name): $\(String(format: "%.2f", s.costUSD)) · \(Format.tokens(s.tokens.total)) tokens · \(s.sourceLabel)")
                     } else {
                         print("  \(name): \(s.sourceLabel)")
+                    }
+                    if let typical = s.typicalDailyUSD {
+                        print("    typical active day: $\(String(format: "%.2f", typical))")
                     }
                     for model in s.models {
                         print("    \(ModelNaming.displayName(for: model.model)): $\(String(format: "%.2f", model.costUSD))")

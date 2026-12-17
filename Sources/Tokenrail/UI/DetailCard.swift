@@ -1,59 +1,108 @@
 import SwiftUI
 import TokenrailCore
 
-/// Content of the card that extrudes from the rail: title, spent / left (or
-/// quota used / time to reset), a per-model breakdown, provenance and a
-/// sparkline for the period.
+/// Content of the card that extrudes from the rail.
+///
+/// Every number says what it's measured against: the context line spells out
+/// what the ring's percentage means, plan limits come with their reset time,
+/// and the period chip in the header switches between today, 7 and 30 days.
 struct DetailCard: View {
     let reading: TrackerReading
     let currency: CurrencyCode
+    let period: UsagePeriod
+    let isLive: Bool
     let isPinned: Bool
     let onPin: () -> Void
+    let onCyclePeriod: () -> Void
 
-    /// One row of the per-model breakdown.
+    /// One row under the headline: a plan limit or a model's spend.
     struct Line: Identifiable, Equatable {
         var id: String
         var name: String
         var value: String
         /// Bar fill, 0 … 1.
         var fill: Double
+        /// Quiet suffix after the name, e.g. "↻ 3d 4h".
+        var detail: String?
+        var isQuota = false
+        var isPlaceholder = false
     }
 
-    /// Breakdown rows, shared with `RailLayout` so the card's outline is
-    /// exactly as tall as its content. Money: largest models first, the tail
-    /// folded into "Other". Quotas: tightest first.
-    static func lines(for reading: TrackerReading, currency: CurrencyCode) -> [Line] {
+    static let contextHeight: CGFloat = 18
+
+    /// Rows under the headline, shared with `RailLayout` so the outline is
+    /// exactly as tall as the content. Plan limits first (tightest wins the
+    /// ring), then models by spend with the tail folded into "N other models".
+    static func lines(for reading: TrackerReading, currency: CurrencyCode, isLive: Bool) -> [Line] {
         guard reading.state == .ready else { return [] }
         let limit = RailLayout.maxCardRows
-        if reading.isQuota {
-            return reading.quotas.prefix(limit).map {
-                Line(id: $0.name, name: $0.name, value: Format.percent($0.used), fill: $0.used)
-            }
+        var lines: [Line] = reading.quotas.prefix(3).map { quota in
+            Line(
+                id: "quota:" + quota.name, name: quota.name, value: Format.percent(quota.used), fill: quota.used,
+                detail: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) }, isQuota: true
+            )
         }
+        guard reading.hasCost, isLive else { return lines }
+
+        let room = max(1, limit - lines.count)
         var models = reading.models
-        if models.count > limit {
-            let tail = models[(limit - 1)...]
-            models = Array(models.prefix(limit - 1))
+        if models.count > room {
+            let tail = models[(room - 1)...]
+            models = Array(models.prefix(room - 1))
             models.append(ModelLine(
                 id: "other", name: "\(tail.count) other models",
                 spent: tail.reduce(0) { $0 + $1.spent }, share: tail.reduce(0) { $0 + $1.share },
                 tokens: tail.reduce(0) { $0 + $1.tokens }
             ))
         }
-        return models.map {
+        lines += models.map {
             Line(id: $0.id, name: $0.name, value: Format.money($0.spent, currency: currency), fill: $0.share)
+        }
+        if models.isEmpty {
+            lines.append(Line(id: "empty", name: "No model usage in this period", value: "", fill: 0, isPlaceholder: true))
+        }
+        return lines
+    }
+
+    /// What the ring's percentage means, in a few words.
+    static func context(for reading: TrackerReading, currency: CurrencyCode, period: UsagePeriod, isLive: Bool) -> String? {
+        guard isLive, reading.state == .ready else { return nil }
+        if reading.isQuota {
+            return reading.quotas.count > 1 ? "Ring shows the tightest limit" : nil
+        }
+        guard reading.hasCost else { return nil }
+        let share = Format.percent(reading.budgetFraction)
+        switch reading.budgetBasis {
+        case .typicalDay: return "Ring: \(share) of a typical \(periodNoun(period))"
+        case .fixed: return "Ring: \(share) of your budget"
+        }
+    }
+
+    /// Card height for `reading`; `RailLayout` uses it for the outline.
+    static func height(for reading: TrackerReading, currency: CurrencyCode, period: UsagePeriod, isLive: Bool) -> CGFloat {
+        let rows = lines(for: reading, currency: currency, isLive: isLive).count
+        let context = Self.context(for: reading, currency: currency, period: period, isLive: isLive) == nil ? 0 : contextHeight
+        return RailLayout.cardHeight(rows: rows) + context
+    }
+
+    static func periodNoun(_ period: UsagePeriod) -> String {
+        switch period {
+        case .today: "day"
+        case .last7Days: "7 days"
+        case .last30Days: "30 days"
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text(reading.title)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
+                PeriodChip(period: period, action: onCyclePeriod)
                 PinButton(isPinned: isPinned, action: onPin)
             }
 
@@ -61,23 +110,18 @@ struct DetailCard: View {
 
             switch reading.state {
             case .ready:
-                HStack(alignment: .firstTextBaseline, spacing: 22) {
-                    if reading.isQuota {
-                        Metric(value: Format.percent(reading.fraction), caption: "Quota used", number: reading.fraction)
-                        if let reset = reading.bindingQuota?.resetsAt {
-                            Metric(value: Format.countdown(to: reset), caption: "Until reset", number: reset.timeIntervalSinceReferenceDate)
-                        }
-                    } else {
-                        Metric(value: Format.money(reading.spent, currency: currency), caption: "Spent", number: reading.spent)
-                        if reading.isOverBudget {
-                            Metric(value: Format.money(reading.overBy, currency: currency), caption: "Over", number: reading.overBy, tint: reading.accent.tip)
-                        } else {
-                            Metric(value: Format.money(reading.left, currency: currency), caption: "Left", number: reading.left)
-                        }
-                    }
+                HStack(alignment: .firstTextBaseline, spacing: 22) { metrics }
+
+                if let context = Self.context(for: reading, currency: currency, period: period, isLive: isLive) {
+                    Text(context)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(height: Self.contextHeight, alignment: .bottomLeading)
                 }
 
-                let lines = Self.lines(for: reading, currency: currency)
+                let lines = Self.lines(for: reading, currency: currency, isLive: isLive)
                 if !lines.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
@@ -85,8 +129,7 @@ struct DetailCard: View {
                         }
                     }
                     .padding(.top, RailLayout.cardRowsGap)
-                }
-            case .loading(let progress):
+                }            case .loading(let progress):
                 VStack(alignment: .leading, spacing: 4) {
                     Text(progress.map { "Indexing logs · \(Int($0 * 100))%" } ?? "Loading…")
                         .font(.system(size: 17, weight: .medium))
@@ -128,6 +171,75 @@ struct DetailCard: View {
         .padding(.vertical, 16)
         .accessibilityElement(children: .combine)
     }
+
+    /// The two headline figures. Plan-limited sources lead with the limit
+    /// that's closest to stopping you; money sources with what you spent.
+    @ViewBuilder
+    private var metrics: some View {
+        if let quota = reading.bindingQuota {
+            Metric(value: Format.percent(quota.used), caption: Self.shortQuotaName(quota.name), number: quota.used)
+            if reading.hasCost {
+                Metric(value: Format.money(reading.spent, currency: currency), caption: "At API prices", number: reading.spent)
+            } else if let reset = quota.resetsAt {
+                Metric(value: Format.countdown(to: reset), caption: "Until reset", number: reset.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            Metric(value: Format.money(reading.spent, currency: currency), caption: "Spent", number: reading.spent)
+            switch reading.budgetBasis {
+            case .typicalDay:
+                Metric(value: Format.money(reading.budget, currency: currency), caption: "Typical \(Self.periodNoun(period))", number: reading.budget)
+            case .fixed:
+                if reading.isOverBudget {
+                    Metric(value: Format.money(reading.overBy, currency: currency), caption: "Over budget", number: reading.overBy, tint: reading.accent.tip)
+                } else {
+                    Metric(value: Format.money(reading.left, currency: currency), caption: "Left", number: reading.left)
+                }
+            }
+        }
+    }
+
+    /// Quota names can be long model names; captions get a short form.
+    static func shortQuotaName(_ name: String) -> String {
+        name.count <= 16 ? name : "Quota used"
+    }
+}
+
+/// "Today ⌄": click to step through Today → 7 days → 30 days. The whole rail
+/// follows, so you can compare without opening Settings.
+private struct PeriodChip: View {
+    let period: UsagePeriod
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(label)
+                    .contentTransition(.interpolate)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .opacity(0.7)
+            }
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(hovering ? 0.95 : 0.7))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(.white.opacity(hovering ? 0.12 : 0.07)))
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.9))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .help("Switch period")
+        .accessibilityLabel("Period: \(period.title). Click to change")
+    }
+
+    private var label: String {
+        switch period {
+        case .today: "Today"
+        case .last7Days: "7 days"
+        case .last30Days: "30 days"
+        }
+    }
 }
 
 /// "Claude Opus 5.5 ········ €5.82" over a hairline bar showing its share.
@@ -140,13 +252,32 @@ private struct BreakdownRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        if line.isPlaceholder {
+            Text(line.name)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Theme.tertiaryText)
+                .frame(maxWidth: .infinity, minHeight: RailLayout.cardRowHeight, maxHeight: RailLayout.cardRowHeight, alignment: .topLeading)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text(line.name)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(rank == 0 ? Theme.primaryText : Theme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .layoutPriority(1)
+                if let detail = line.detail {
+                    Text(detail)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 6)
                 Text(line.value)
                     .font(.system(size: 11.5, weight: .semibold))

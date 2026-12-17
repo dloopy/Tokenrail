@@ -134,12 +134,17 @@ public struct Tracker: Codable, Identifiable, Hashable, Sendable {
     public var manualDailyTokens: TokenCounts
     public var connector: LiveConnector
     public var isVisible: Bool
+    /// Live mode with local logs: measure against your typical active day
+    /// (last 30 days) instead of `dailyBudget`. Falls back to `dailyBudget`
+    /// until there is history.
+    public var autoBudget: Bool
 
     public init(
         id: String, name: String, provider: Provider, accent: Accent,
         dailyBudget: Double, rates: TokenRates, manualDailyTokens: TokenCounts,
-        connector: LiveConnector, isVisible: Bool = true
+        connector: LiveConnector, isVisible: Bool = true, autoBudget: Bool = true
     ) {
+        self.autoBudget = autoBudget
         self.id = id
         self.name = name
         self.provider = provider
@@ -162,6 +167,7 @@ public struct Tracker: Codable, Identifiable, Hashable, Sendable {
         manualDailyTokens = try c.decodeIfPresent(TokenCounts.self, forKey: .manualDailyTokens) ?? .zero
         connector = (try? c.decode(LiveConnector.self, forKey: .connector)) ?? .none
         isVisible = try c.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
+        autoBudget = try c.decodeIfPresent(Bool.self, forKey: .autoBudget) ?? true
     }
 }
 

@@ -2,6 +2,7 @@
 
 ```
 Sources/
+├── CZstd/                    vendored Zstandard decoder (BSD), for Codex's .jsonl.zst logs
 ├── TokenrailCore/            UI-free domain layer (100% unit-testable)
 │   ├── Model/                BrandMark, Preferences, Tracker, TokenCounts/TokenRates, PriceBook,
 │   │                         ModelNaming, UsagePeriod, TrackerReading + ReadingBuilder
@@ -12,7 +13,7 @@ Sources/
 │   │   ├── AdminAPIClients.swift   Anthropic analytics + OpenAI costs/usage
 │   │   ├── Antigravity.swift       loopback language-server discovery + quota client
 │   │   └── LiveUsageSource.swift   routes each tracker to its connector
-│   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore,
+│   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore, Zstd,
 │                             SVGPath (path-data parser for the brand marks)
 └── Tokenrail/                AppKit + SwiftUI shell
     ├── App/                  main (AppDelegate, status item), EdgePanel + EdgeController,
@@ -37,6 +38,10 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
   `ReadingBuilder` titles the reading after its source ("Claude Code", "Antigravity") and turns the split
   into `ModelLine`s, merging ids with the same display name. Quota readings drive the ring from their
   tightest quota and are left out of the money totals.
+- Budgets: with `Tracker.autoBudget` (the default), local-log trackers in Live mode compare against
+  `typicalDailyUSD`, the mean of *active* days over the 30 days before today, scaled to the period
+  (`BudgetBasis.typicalDay`). Only fixed budgets can be "over"; beating your typical day is a busy day.
+- When a reading has plan limits, the ring shows the tightest one and money moves to the card.
 - `DetailCard.lines(for:)` decides the card's rows (at most four, the tail folded into "N other models").
   `AppModel.layout(for:)` feeds that count to `RailLayout`, so the slab's outline, the card and the hit
   area all grow together. `RailShape` animates the card's height along with its position.
@@ -87,6 +92,11 @@ fillets never collide with its caps.
 - Partial trailing lines (a CLI mid-write) wait for their newline. Truncated or replaced files are
   detected by size and inode.
 - Codex re-emits identical `token_count` events, so usage is counted only when the running total moves.
+  Those refreshes still carry fresh `rate_limits`, which are read first: the newest snapshot per kind
+  becomes `PlanLimits` (5-hour / weekly windows). A window whose `resets_at` has passed reads 0%.
+- Codex now writes `rollout-*.jsonl.zst`. Compressed files can't be read from an offset, so their cursor
+  stores the decoded offset plus the on-disk size; any growth decodes the file again (frames are
+  appended, so the decoded prefix is stable) and parsing resumes at the old offset.
   OpenAI's cached input is a subset of input and is split out.
 - The index stores no message content. It is saved as a binary plist with 0600 permissions under
   `~/Library/Application Support/Tokenrail`.

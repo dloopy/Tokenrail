@@ -56,26 +56,39 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     public var state: State
     /// Per-model split, largest first. Empty when the source can't attribute.
     public var models: [ModelLine] = []
-    /// Per-model plan quotas. Non-empty means the ring shows quota used
-    /// rather than money against a budget.
+    /// Plan limits or quotas. Non-empty means the ring shows the tightest
+    /// one, since that's what actually stops you; money stays in the card.
     public var quotas: [QuotaLine] = []
+    /// `false` when the source reports no money at all (Antigravity).
+    public var hasCost: Bool = true
+    /// What `budget` is: a number you set, or your typical day.
+    public var budgetBasis: BudgetBasis = .fixed
+
+    public enum BudgetBasis: Equatable, Sendable {
+        case fixed
+        /// Average active day over the last 30 days, scaled to the period.
+        case typicalDay
+    }
 
     public var isQuota: Bool { !quotas.isEmpty }
 
     /// The quota closest to running out: it decides the ring.
     public var bindingQuota: QuotaLine? { quotas.max { $0.used < $1.used } }
 
-    /// Share of budget (or of the tightest quota) used. May exceed 1 when
-    /// over budget.
-    public var fraction: Double {
-        if let quota = bindingQuota { return quota.used }
+    /// Spend relative to the budget. May exceed 1.
+    public var budgetFraction: Double {
         guard budget > 0 else { return spent > 0 ? 1 : 0 }
         return spent / budget
     }
 
-    public var left: Double { isQuota ? 0 : max(0, budget - spent) }
-    public var overBy: Double { isQuota ? 0 : max(0, spent - budget) }
-    public var isOverBudget: Bool { !isQuota && spent > budget && budget > 0 }
+    /// What the ring shows: the tightest quota, otherwise spend vs budget.
+    public var fraction: Double { bindingQuota?.used ?? budgetFraction }
+
+    public var left: Double { hasCost ? max(0, budget - spent) : 0 }
+    public var overBy: Double { hasCost ? max(0, spent - budget) : 0 }
+    /// Drives the red "over" treatment. Only a budget you set can be blown;
+    /// beating your typical day is just a busy day.
+    public var isOverBudget: Bool { !isQuota && budgetBasis == .fixed && hasCost && spent > budget && budget > 0 }
 }
 
 public struct ReadingTotals: Equatable, Sendable {
@@ -113,12 +126,17 @@ public enum ReadingBuilder {
                     // card lists them.
                     reading.title = name
                 }
-                if !sample.quotas.isEmpty {
+                reading.quotas = sample.quotas.map { QuotaLine(name: $0.label, used: $0.usedFraction, resetsAt: $0.resetsAt) }
+                if !sample.hasCost {
+                    reading.hasCost = false
                     reading.budget = 0
                     reading.spent = 0
-                    reading.quotas = sample.quotas.map { QuotaLine(name: $0.label, used: $0.usedFraction, resetsAt: $0.resetsAt) }
                 } else if settings.dataMode == .live {
                     reading.models = modelLines(sample.models, total: sample.costUSD, currency: currency)
+                    if tracker.autoBudget, let typical = sample.typicalDailyUSD {
+                        reading.budget = currency.fromUSD(typical) * days
+                        reading.budgetBasis = .typicalDay
+                    }
                 }
             case .failure(let error):
                 reading.state = .failed(error.message)
@@ -147,10 +165,9 @@ public enum ReadingBuilder {
         return merged.values.sorted { $0.spent != $1.spent ? $0.spent > $1.spent : $0.name < $1.name }
     }
 
-    /// Money totals. Quota-metered trackers have no money figures, so they
-    /// are left out.
+    /// Money totals. Sources without money figures are left out.
     public static func totals(_ readings: [TrackerReading]) -> ReadingTotals {
-        let readings = readings.filter { !$0.isQuota }
+        let readings = readings.filter(\.hasCost)
         let spent = readings.reduce(0) { $0 + $1.spent }
         let budget = readings.reduce(0) { $0 + $1.budget }
         let left = readings.reduce(0) { $0 + $1.left }

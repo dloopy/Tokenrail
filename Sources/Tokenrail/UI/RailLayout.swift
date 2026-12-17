@@ -20,7 +20,7 @@ struct RailLayout: Equatable {
     static let cardBaseHeight: CGFloat = 122
     static let cardRowHeight: CGFloat = 25
     static let cardRowsGap: CGFloat = 10
-    static let maxCardRows = 4
+    static let maxCardRows = 5
     static let cardCorner: CGFloat = 30
     static let cardFillet: CGFloat = 22
     static let gearDiameter: CGFloat = 54
@@ -32,15 +32,15 @@ struct RailLayout: Equatable {
     var count: Int
     /// 0 … 1, vertical centre of the rail + gear block.
     var position: Double
-    /// Model rows in the card that is out (or last out), 0 … `maxCardRows`.
-    var cardRows: Int = 0
+    /// Height of the card that is out (or last out). Comes from
+    /// `DetailCard.height(for:)` so the outline fits the content exactly.
+    var cardHeight: CGFloat = RailLayout.cardBaseHeight
 
     static func cardHeight(rows: Int) -> CGFloat {
         let rows = min(max(rows, 0), maxCardRows)
         return rows == 0 ? cardBaseHeight : cardBaseHeight + cardRowsGap + CGFloat(rows) * cardRowHeight
     }
 
-    var cardHeight: CGFloat { Self.cardHeight(rows: cardRows) }
 
     var edgeX: CGFloat { panelSize.width }
     var railHeight: CGFloat { Self.paddingTop + CGFloat(max(count, 1)) * Self.cellHeight + Self.paddingBottom }
