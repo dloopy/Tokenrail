@@ -10,6 +10,7 @@ Sources/
 │   │   ├── LogLineParser.swift     Claude Code + Codex JSONL → LogUsageEvent
 │   │   ├── LogUsageStore.swift     incremental, parallel, persisted log index (actor)
 │   │   ├── AdminAPIClients.swift   Anthropic analytics + OpenAI costs/usage
+│   │   ├── Antigravity.swift       loopback language-server discovery + quota client
 │   │   └── LiveUsageSource.swift   routes each tracker to its connector
 │   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore,
 │                             SVGPath (path-data parser for the brand marks)
@@ -32,6 +33,17 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 
 - `AppModel.refresh()` runs one task at a time. A result is applied only if the preferences' *data
   fingerprint* is unchanged, so pinning a card or moving the rail never throws away a refresh.
+- A `UsageSample` carries a per-model split (`models`) or per-model plan quotas (`quotas`). In Live mode
+  `ReadingBuilder` titles the reading after its source ("Claude Code", "Antigravity") and turns the split
+  into `ModelLine`s, merging ids with the same display name. Quota readings drive the ring from their
+  tightest quota and are left out of the money totals.
+- `DetailCard.lines(for:)` decides the card's rows (at most four, the tail folded into "N other models").
+  `AppModel.layout(for:)` feeds that count to `RailLayout`, so the slab's outline, the card and the hit
+  area all grow together. `RailShape` animates the card's height along with its position.
+- Antigravity: `AntigravityLocator` finds the language server (see SECURITY.md) and `AntigravityClient`
+  POSTs `GetUserStatus` (Connect JSON), trying HTTP then HTTPS and remembering what answered. Model
+  variants such as "(High)" / "(Low)" share an allowance and are folded together. Proto3 JSON omits
+  zeros, so a quota with a reset time but no `remainingFraction` is exhausted.
 - Admin API results are cached for 10 minutes (failures too, so a bad key doesn't hammer the API).
   Local logs are re-scanned every 60 s and on wake. Only appended bytes are read.
 
@@ -83,7 +95,8 @@ fillets never collide with its caps.
 
 `swift test` covers pricing and prefix matching, naming, timestamp parsing, periods across time zones,
 preference decoding and sanitising, file permissions, demo fidelity to the reference design, API fixture
-parsing (cents vs dollars, cached subsets), header and URL hygiene, and the indexer: dedupe, incremental
+parsing (cents vs dollars, cached subsets), header and URL hygiene, Antigravity parsing, discovery rules
+and protocol fallback, per-model readings, and the indexer: dedupe, incremental
 append, partial lines, window pruning, persistence and resume, Codex totals, and the binary-search seek.
 
 `Tokenrail --snapshot <dir>` renders every UI state offscreen with `ImageRenderer`, which gives visual

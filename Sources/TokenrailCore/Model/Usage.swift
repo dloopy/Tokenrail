@@ -1,28 +1,66 @@
 import Foundation
 
+/// Spend attributed to one model within a tracker.
+public struct ModelUsage: Equatable, Sendable {
+    /// Raw model id as the source reports it, e.g. "claude-opus-5-5".
+    public var model: String
+    public var costUSD: Double
+    public var tokens: TokenCounts
+
+    public init(model: String, costUSD: Double, tokens: TokenCounts = .zero) {
+        self.model = model
+        self.costUSD = costUSD.isFinite ? max(0, costUSD) : 0
+        self.tokens = tokens
+    }
+}
+
+/// A plan quota for one model (or model family), as reported by tools that
+/// meter usage as a share of an allowance rather than in money.
+public struct QuotaUsage: Equatable, Sendable {
+    /// Display label, e.g. "Gemini 4 Hydrogen".
+    public var label: String
+    /// 0 … 1 share of the allowance already used.
+    public var usedFraction: Double
+    public var resetsAt: Date?
+
+    public init(label: String, usedFraction: Double, resetsAt: Date?) {
+        self.label = label
+        self.usedFraction = usedFraction.isFinite ? min(max(usedFraction, 0), 1) : 0
+        self.resetsAt = resetsAt
+    }
+}
+
 /// Usage for one tracker over one period, as produced by a `UsageSource`.
 public struct UsageSample: Equatable, Sendable {
     public var tokens: TokenCounts
     public var costUSD: Double
-    /// Raw model id that accounts for most of the cost, if known.
-    public var topModel: String?
+    /// Per-model split, most expensive first. Empty when the source can't
+    /// attribute spend to models.
+    public var models: [ModelUsage]
+    /// Per-model quotas. When non-empty the tracker is metered as a share of
+    /// a plan allowance and `costUSD` is not meaningful.
+    public var quotas: [QuotaUsage]
     /// Cost per sparkline bucket, USD.
     public var series: [Double]
     /// `true` when the cost is computed from token counts × rates rather than
     /// billed amounts.
     public var isEstimate: Bool
-    /// Short provenance line, e.g. "Claude Code logs · API-equivalent".
+    /// Short provenance line, e.g. "Local logs · API-equivalent".
     public var sourceLabel: String
     /// Whether `tokens` is meaningful (cost-only APIs may not report tokens).
     public var hasTokenCounts: Bool
 
+    /// Raw model id that accounts for most of the cost, if known.
+    public var topModel: String? { models.first?.model }
+
     public init(
-        tokens: TokenCounts, costUSD: Double, topModel: String? = nil, series: [Double] = [],
-        isEstimate: Bool, sourceLabel: String, hasTokenCounts: Bool = true
+        tokens: TokenCounts, costUSD: Double, models: [ModelUsage] = [], quotas: [QuotaUsage] = [],
+        series: [Double] = [], isEstimate: Bool, sourceLabel: String, hasTokenCounts: Bool = true
     ) {
         self.tokens = tokens
         self.costUSD = costUSD.isFinite ? max(0, costUSD) : 0
-        self.topModel = topModel
+        self.models = models.sorted { $0.costUSD != $1.costUSD ? $0.costUSD > $1.costUSD : $0.model < $1.model }
+        self.quotas = quotas.sorted { $0.usedFraction != $1.usedFraction ? $0.usedFraction > $1.usedFraction : $0.label < $1.label }
         self.series = series
         self.isEstimate = isEstimate
         self.sourceLabel = sourceLabel
@@ -39,6 +77,7 @@ public enum UsageError: Error, Equatable, Sendable {
     case badResponse
     case noConnector
     case logsMissing(String)
+    case appNotRunning(String)
 
     /// Safe for display: never includes keys or raw response bodies.
     public var message: String {
@@ -51,6 +90,7 @@ public enum UsageError: Error, Equatable, Sendable {
         case .badResponse: "Unexpected response"
         case .noConnector: "No live source"
         case .logsMissing(let path): "No logs at \(path)"
+        case .appNotRunning(let app): "Open \(app) to see its quota"
         }
     }
 }

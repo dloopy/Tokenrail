@@ -1,5 +1,38 @@
 import Foundation
 
+/// One model's slice of a tracker, in the display currency.
+public struct ModelLine: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var spent: Double
+    /// Share of the tracker's spend, 0 … 1.
+    public var share: Double
+    public var tokens: Int64
+
+    public init(id: String, name: String, spent: Double, share: Double, tokens: Int64) {
+        self.id = id
+        self.name = name
+        self.spent = spent
+        self.share = share
+        self.tokens = tokens
+    }
+}
+
+/// One model's plan quota, for quota-metered trackers.
+public struct QuotaLine: Identifiable, Equatable, Sendable {
+    public var id: String { name }
+    public var name: String
+    /// 0 … 1 of the allowance used.
+    public var used: Double
+    public var resetsAt: Date?
+
+    public init(name: String, used: Double, resetsAt: Date?) {
+        self.name = name
+        self.used = used
+        self.resetsAt = resetsAt
+    }
+}
+
 /// Everything the UI needs to draw one ring and its detail card, already in
 /// the display currency.
 public struct TrackerReading: Identifiable, Equatable, Sendable {
@@ -21,16 +54,28 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     public var sourceLabel: String
     public var isEstimate: Bool
     public var state: State
+    /// Per-model split, largest first. Empty when the source can't attribute.
+    public var models: [ModelLine] = []
+    /// Per-model plan quotas. Non-empty means the ring shows quota used
+    /// rather than money against a budget.
+    public var quotas: [QuotaLine] = []
 
-    /// Share of budget used. May exceed 1 when over budget.
+    public var isQuota: Bool { !quotas.isEmpty }
+
+    /// The quota closest to running out: it decides the ring.
+    public var bindingQuota: QuotaLine? { quotas.max { $0.used < $1.used } }
+
+    /// Share of budget (or of the tightest quota) used. May exceed 1 when
+    /// over budget.
     public var fraction: Double {
+        if let quota = bindingQuota { return quota.used }
         guard budget > 0 else { return spent > 0 ? 1 : 0 }
         return spent / budget
     }
 
-    public var left: Double { max(0, budget - spent) }
-    public var overBy: Double { max(0, spent - budget) }
-    public var isOverBudget: Bool { spent > budget && budget > 0 }
+    public var left: Double { isQuota ? 0 : max(0, budget - spent) }
+    public var overBy: Double { isQuota ? 0 : max(0, spent - budget) }
+    public var isOverBudget: Bool { !isQuota && spent > budget && budget > 0 }
 }
 
 public struct ReadingTotals: Equatable, Sendable {
@@ -63,8 +108,17 @@ public enum ReadingBuilder {
                 reading.sourceLabel = sample.sourceLabel
                 reading.isEstimate = sample.isEstimate
                 reading.state = .ready
-                if settings.dataMode == .live, let model = sample.topModel {
-                    reading.title = ModelNaming.displayName(for: model)
+                if settings.dataMode == .live, let name = tracker.connector.sourceName {
+                    // One ring covers every model the source reports; the
+                    // card lists them.
+                    reading.title = name
+                }
+                if !sample.quotas.isEmpty {
+                    reading.budget = 0
+                    reading.spent = 0
+                    reading.quotas = sample.quotas.map { QuotaLine(name: $0.label, used: $0.usedFraction, resetsAt: $0.resetsAt) }
+                } else if settings.dataMode == .live {
+                    reading.models = modelLines(sample.models, total: sample.costUSD, currency: currency)
                 }
             case .failure(let error):
                 reading.state = .failed(error.message)
@@ -78,7 +132,25 @@ public enum ReadingBuilder {
         }
     }
 
+    /// Merges model ids that share a display name (e.g. dated snapshots of
+    /// one model), largest first.
+    static func modelLines(_ models: [ModelUsage], total: Double, currency: CurrencySettings) -> [ModelLine] {
+        var merged: [String: ModelLine] = [:]
+        for usage in models {
+            let name = ModelNaming.displayName(for: usage.model)
+            var line = merged[name] ?? ModelLine(id: name, name: name, spent: 0, share: 0, tokens: 0)
+            line.spent += currency.fromUSD(usage.costUSD)
+            line.share += total > 0 ? usage.costUSD / total : 0
+            line.tokens += usage.tokens.total
+            merged[name] = line
+        }
+        return merged.values.sorted { $0.spent != $1.spent ? $0.spent > $1.spent : $0.name < $1.name }
+    }
+
+    /// Money totals. Quota-metered trackers have no money figures, so they
+    /// are left out.
     public static func totals(_ readings: [TrackerReading]) -> ReadingTotals {
+        let readings = readings.filter { !$0.isQuota }
         let spent = readings.reduce(0) { $0 + $1.spent }
         let budget = readings.reduce(0) { $0 + $1.budget }
         let left = readings.reduce(0) { $0 + $1.left }

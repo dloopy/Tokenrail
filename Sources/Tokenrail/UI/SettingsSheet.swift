@@ -141,7 +141,7 @@ private struct SidebarTab: View {
         case .manual:
             return "Uses the daily token mix you enter under Token costs, priced at each model's rates."
         case .live:
-            return "Reads real usage. Local CLI history stays on this Mac. Admin API keys are kept in your Keychain and only sent to the provider."
+            return "Reads real usage. Local CLI history and Antigravity quotas stay on this Mac. Admin API keys are kept in your Keychain and only sent to the provider."
         }
     }
 
@@ -300,11 +300,31 @@ private struct CostsTab: View {
                             Text(reading.title).lineLimit(1)
                         }
                         cell(reading.state == .ready ? Format.percent(reading.fraction) : "—")
-                        cell(Format.money(reading.spent, currency: code))
-                        cell(Format.money(reading.left, currency: code))
+                        if reading.isQuota {
+                            cell("quota").foregroundStyle(Theme.tertiaryText)
+                            cell(reading.bindingQuota?.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "—")
+                        } else {
+                            cell(Format.money(reading.spent, currency: code))
+                            cell(Format.money(reading.left, currency: code))
+                        }
                     }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.primaryText)
+
+                    // Per-model split: share of the tracker's spend, or each quota.
+                    ForEach(DetailCard.lines(for: reading, currency: code)) { line in
+                        GridRow {
+                            Text(line.name)
+                                .lineLimit(1)
+                                .padding(.leading, 22)
+                            // Each model's share of the budget, so the rows add up to the tracker's figure.
+                            cell(reading.isQuota ? line.value : Format.percent(reading.fraction * line.fill))
+                            cell(reading.isQuota ? "" : line.value)
+                            cell("")
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.secondaryText)
+                    }
                 }
                 Divider().overlay(Theme.hairline).gridCellColumns(4)
                 GridRow {
@@ -333,7 +353,7 @@ private struct CostsTab: View {
         switch model.settings.dataMode {
         case .demo: "Demo estimates use \(Format.multiplier(model.settings.demoRateMultiplier)) example rates by default."
         case .manual: "Manual estimates: your daily token mix × each model's rates."
-        case .live: "Local CLI history is priced at public API rates (API-equivalent). Admin API figures are billed amounts and can lag a few hours."
+        case .live: "Local CLI history is priced at public API rates (API-equivalent). Admin API figures are billed amounts and can lag a few hours. Antigravity reports quota used, not money, so it's left out of the total."
         }
     }
 

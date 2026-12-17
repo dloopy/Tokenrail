@@ -16,8 +16,18 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 ## Network
 
-- Only two hosts are ever contacted: `api.anthropic.com` and `api.openai.com`, and only when a tracker
-  is set to **Admin API**. Demo, Manual and local-log modes make **no network requests**.
+- Only two internet hosts are ever contacted: `api.anthropic.com` and `api.openai.com`, and only when a
+  tracker is set to **Admin API**. Demo, Manual and local-log modes make **no network requests**.
+- The **Antigravity** source talks only to `127.0.0.1`, to the language server that Antigravity (or the
+  `agy` CLI) runs for you:
+  - Candidates come from `agy`'s daemon files and from `language_server` processes inside
+    `Antigravity.app`. Both must belong to your user account.
+  - A port is used only if that same process is verifiably listening on it (checked with `libproc`), so
+    the server's CSRF token can't be handed to another program squatting on a port.
+  - The token must look like a token (8–128 characters of `[A-Za-z0-9_-]`) before it goes into a header.
+    It's held in memory for the request only: never logged, stored or displayed.
+  - The transport refuses any host but `127.0.0.1`, bypasses proxies, and accepts the server's
+    self-signed certificate for that host only.
 - Requests use an ephemeral `URLSession`: no cache, cookies or credential storage, TLS 1.2 or later,
   HTTPS enforced, and 20 s / 40 s timeouts.
 - Pagination is capped at 20 pages. API results (including failures) are cached for 10 minutes, so a

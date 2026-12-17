@@ -16,7 +16,11 @@ struct RailLayout: Equatable {
     static let corner: CGFloat = 28
     static let edgeFillet: CGFloat = 24
     static let cardExtent: CGFloat = 248
-    static let cardHeight: CGFloat = 122
+    /// Card height without a model breakdown (the reference design).
+    static let cardBaseHeight: CGFloat = 122
+    static let cardRowHeight: CGFloat = 25
+    static let cardRowsGap: CGFloat = 10
+    static let maxCardRows = 4
     static let cardCorner: CGFloat = 30
     static let cardFillet: CGFloat = 22
     static let gearDiameter: CGFloat = 54
@@ -28,6 +32,15 @@ struct RailLayout: Equatable {
     var count: Int
     /// 0 … 1, vertical centre of the rail + gear block.
     var position: Double
+    /// Model rows in the card that is out (or last out), 0 … `maxCardRows`.
+    var cardRows: Int = 0
+
+    static func cardHeight(rows: Int) -> CGFloat {
+        let rows = min(max(rows, 0), maxCardRows)
+        return rows == 0 ? cardBaseHeight : cardBaseHeight + cardRowsGap + CGFloat(rows) * cardRowHeight
+    }
+
+    var cardHeight: CGFloat { Self.cardHeight(rows: cardRows) }
 
     var edgeX: CGFloat { panelSize.width }
     var railHeight: CGFloat { Self.paddingTop + CGFloat(max(count, 1)) * Self.cellHeight + Self.paddingBottom }
@@ -63,15 +76,22 @@ struct RailLayout: Equatable {
         return CGRect(x: edgeX - Self.railWidth, y: top, width: Self.railWidth, height: Self.cellHeight)
     }
 
-    /// Vertical centre of the detail card for ring `index`.
-    func cardCentreY(_ index: Int) -> CGFloat { ringCentre(index).y + 8 }
+    /// Vertical centre of the detail card for ring `index`. A card taller
+    /// than the reference grows away from the nearer end of the rail (down
+    /// from the top ring, up from the bottom one) so it never runs into the
+    /// panel edge or the gear.
+    func cardCentreY(_ index: Int) -> CGFloat {
+        let extra = cardHeight - Self.cardBaseHeight
+        let t = count > 1 ? CGFloat(min(max(index, 0), count - 1)) / CGFloat(count - 1) : 0
+        return ringCentre(index).y + 8 + extra / 2 * (1 - 2 * t)
+    }
 
     /// Rail span while ring `index`'s card is out. Near the ends the slab
     /// stretches so the card's fillets never collide with its rounded caps,
     /// which reads as the rail flowing toward the card.
     func railSpan(withCardAt index: Int?) -> (top: CGFloat, bottom: CGFloat) {
         guard let index else { return (railTop, railBottom) }
-        let half = Self.cardHeight / 2
+        let half = cardHeight / 2
         let clearance = Self.corner + Self.cardFillet
         let y = cardCentreY(index)
         return (min(railTop, y - half - clearance), max(railBottom, y + half + clearance))
@@ -80,8 +100,8 @@ struct RailLayout: Equatable {
     func cardRect(_ index: Int) -> CGRect {
         let y = cardCentreY(index)
         return CGRect(
-            x: edgeX - Self.railWidth - Self.cardExtent, y: y - Self.cardHeight / 2,
-            width: Self.cardExtent, height: Self.cardHeight
+            x: edgeX - Self.railWidth - Self.cardExtent, y: y - cardHeight / 2,
+            width: Self.cardExtent, height: cardHeight
         )
     }
 

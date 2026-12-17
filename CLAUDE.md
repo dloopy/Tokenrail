@@ -33,3 +33,6 @@ scripts/build-app.sh [--install]              # release .app (hardened runtime, 
 - Ad-hoc re-signing changes the code signature, so macOS re-prompts for Keychain access after each rebuild.
 - Claude Code logs repeat usage per streamed block: always dedupe by `message.id|requestId`.
 - Codex `cached_input_tokens` ⊂ `input_tokens`. Anthropic analytics `amount` is in **cents**, OpenAI's in dollars.
+- Antigravity reports **quota fractions, not money or tokens**, and proto3 JSON drops zeros: a missing
+  `remainingFraction` next to a `resetTime` means 0 left. Quota readings stay out of money totals.
+- The card's height depends on its rows: change `DetailCard.lines(for:)` and the outline follows via `RailLayout.cardRows`.

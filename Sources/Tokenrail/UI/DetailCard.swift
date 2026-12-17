@@ -1,13 +1,49 @@
 import SwiftUI
 import TokenrailCore
 
-/// Content of the card that extrudes from the rail: model, spent / left,
-/// provenance and a sparkline for the period.
+/// Content of the card that extrudes from the rail: title, spent / left (or
+/// quota used / time to reset), a per-model breakdown, provenance and a
+/// sparkline for the period.
 struct DetailCard: View {
     let reading: TrackerReading
     let currency: CurrencyCode
     let isPinned: Bool
     let onPin: () -> Void
+
+    /// One row of the per-model breakdown.
+    struct Line: Identifiable, Equatable {
+        var id: String
+        var name: String
+        var value: String
+        /// Bar fill, 0 … 1.
+        var fill: Double
+    }
+
+    /// Breakdown rows, shared with `RailLayout` so the card's outline is
+    /// exactly as tall as its content. Money: largest models first, the tail
+    /// folded into "Other". Quotas: tightest first.
+    static func lines(for reading: TrackerReading, currency: CurrencyCode) -> [Line] {
+        guard reading.state == .ready else { return [] }
+        let limit = RailLayout.maxCardRows
+        if reading.isQuota {
+            return reading.quotas.prefix(limit).map {
+                Line(id: $0.name, name: $0.name, value: Format.percent($0.used), fill: $0.used)
+            }
+        }
+        var models = reading.models
+        if models.count > limit {
+            let tail = models[(limit - 1)...]
+            models = Array(models.prefix(limit - 1))
+            models.append(ModelLine(
+                id: "other", name: "\(tail.count) other models",
+                spent: tail.reduce(0) { $0 + $1.spent }, share: tail.reduce(0) { $0 + $1.share },
+                tokens: tail.reduce(0) { $0 + $1.tokens }
+            ))
+        }
+        return models.map {
+            Line(id: $0.id, name: $0.name, value: Format.money($0.spent, currency: currency), fill: $0.share)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -26,12 +62,29 @@ struct DetailCard: View {
             switch reading.state {
             case .ready:
                 HStack(alignment: .firstTextBaseline, spacing: 22) {
-                    Metric(value: Format.money(reading.spent, currency: currency), caption: "Spent", number: reading.spent)
-                    if reading.isOverBudget {
-                        Metric(value: Format.money(reading.overBy, currency: currency), caption: "Over", number: reading.overBy, tint: reading.accent.tip)
+                    if reading.isQuota {
+                        Metric(value: Format.percent(reading.fraction), caption: "Quota used", number: reading.fraction)
+                        if let reset = reading.bindingQuota?.resetsAt {
+                            Metric(value: Format.countdown(to: reset), caption: "Until reset", number: reset.timeIntervalSinceReferenceDate)
+                        }
                     } else {
-                        Metric(value: Format.money(reading.left, currency: currency), caption: "Left", number: reading.left)
+                        Metric(value: Format.money(reading.spent, currency: currency), caption: "Spent", number: reading.spent)
+                        if reading.isOverBudget {
+                            Metric(value: Format.money(reading.overBy, currency: currency), caption: "Over", number: reading.overBy, tint: reading.accent.tip)
+                        } else {
+                            Metric(value: Format.money(reading.left, currency: currency), caption: "Left", number: reading.left)
+                        }
                     }
+                }
+
+                let lines = Self.lines(for: reading, currency: currency)
+                if !lines.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                            BreakdownRow(line: line, accent: reading.accent, rank: index)
+                        }
+                    }
+                    .padding(.top, RailLayout.cardRowsGap)
                 }
             case .loading(let progress):
                 VStack(alignment: .leading, spacing: 4) {
@@ -73,6 +126,51 @@ struct DetailCard: View {
         .padding(.leading, 24)
         .padding(.trailing, 16)
         .padding(.vertical, 16)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Claude Opus 5.5 ········ €5.82" over a hairline bar showing its share.
+/// Bars grow in one after another when the card opens.
+private struct BreakdownRow: View {
+    let line: DetailCard.Line
+    let accent: Accent
+    let rank: Int
+    @State private var grown = SnapshotMode.isActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(line.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(rank == 0 ? Theme.primaryText : Theme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
+                Text(line.value)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.primaryText)
+                    .contentTransition(.numericText())
+            }
+            GeometryReader { geo in
+                let fill = CGFloat(min(max(line.fill, 0), 1))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.07))
+                    Capsule()
+                        .fill(LinearGradient(colors: accent.colors, startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(fill > 0 ? 3 : 0, geo.size.width * fill * (grown ? 1 : 0)))
+                        .opacity(1 - Double(rank) * 0.16)
+                }
+            }
+            .frame(height: 3)
+        }
+        .frame(height: RailLayout.cardRowHeight, alignment: .top)
+        .onAppear {
+            guard !grown else { return }
+            withAnimation(Theme.animation(Theme.morph, reduceMotion: reduceMotion).delay(0.12 + Double(rank) * 0.05)) { grown = true }
+        }
         .accessibilityElement(children: .combine)
     }
 }

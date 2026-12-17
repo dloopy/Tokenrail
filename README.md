@@ -11,6 +11,11 @@ with what you've spent and what's left. Move away and everything tucks back into
   <img src="docs/images/settings-costs.png" width="360" alt="Token costs sheet">
 </p>
 
+<p align="center">
+  <img src="docs/images/live-models.png" width="360" alt="Live mode: Claude Code card split by model">
+  <img src="docs/images/live-quota.png" width="360" alt="Live mode: Antigravity quota card">
+</p>
+
 ## Features
 
 - **Edge-native.** No Dock icon and no window to manage. The rail sleeps as three hairline meters on the
@@ -32,6 +37,11 @@ with what you've spent and what's left. Move away and everything tucks back into
       locally. Costs are API-equivalent at published list prices.
     - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
       Keychain. These figures are billed amounts.
+    - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The
+      Google ring then shows the share of your allowance used, and the card shows the time until it resets.
+- **Every model, not just one.** In Live mode each card lists the models behind its ring (Claude Fable,
+  Opus, Sonnet… or each Gemini quota) with their spend and a share bar. The card grows to fit, and the
+  *Token costs* table shows the same split.
 - **Fast.** The first index of ~32 GB of transcripts takes ~28 s on an M1 Pro. After that, each refresh
   reads only the new bytes (~0.1 s).
 - **Click a ring** to pin its card. **Drag the rail** to slide it along the edge. **⌃⌥T** shows or hides it
@@ -54,7 +64,7 @@ The menu bar shows a small ring icon with Settings, Refresh Now and Quit.
 | Do | Get |
 | --- | --- |
 | Push the pointer against the right screen edge | The rail flows out |
-| Hover a ring | Its card extrudes: model, spent, left, source, sparkline |
+| Hover a ring | Its card extrudes: spent, left, the split per model, source, sparkline |
 | Click a ring or the pin | The card stays open |
 | Drag the rail vertically | It moves along the edge (remembered) |
 | Click the gear | Settings: *Sidebar* and *Token costs* |
@@ -63,13 +73,15 @@ The menu bar shows a small ring icon with Settings, Refresh Now and Quit.
 ### Going live
 
 1. Settings → **Usage data → Live feed**.
-2. Under **Sources**, choose **Claude Code** / **Codex CLI** (local), or **Admin API** (paste an
-   `sk-ant-admin…` or `sk-admin-…` key; it goes straight into the Keychain).
+2. Under **Sources**, choose **Claude Code** / **Codex CLI** (local), **Antigravity** (local; keep the
+   Antigravity app or `agy` running), or **Admin API** (paste an `sk-ant-admin…` or `sk-admin-…` key; it
+   goes straight into the Keychain).
 3. Set a realistic **Budget / day** under **Token costs → Edit rates and token mix**. Heavy agentic use
    easily runs tens of euros a day at API prices.
 
 Local-log numbers are *API-equivalent*. If you're on a subscription plan, they show what the same work
-would cost at list price, not what you were billed.
+would cost at list price, not what you were billed. Antigravity reports a share of your plan's allowance,
+not money, so its ring isn't counted in the € total.
 
 ## Develop
 

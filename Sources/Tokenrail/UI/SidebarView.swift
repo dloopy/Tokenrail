@@ -29,7 +29,8 @@ struct SidebarView: View {
             railTop: span.top,
             railBottom: span.bottom,
             cardExtent: cardIndex == nil ? 0 : RailLayout.cardExtent,
-            cardCentreY: layout.cardCentreY(cardIndex ?? model.lastCardIndex)
+            cardCentreY: layout.cardCentreY(cardIndex ?? model.lastCardIndex),
+            cardHeight: layout.cardHeight
         )
 
         ZStack(alignment: .topLeading) {
@@ -58,7 +59,7 @@ struct SidebarView: View {
                     isPinned: model.settings.pinnedTrackerID == readings[cardIndex].id,
                     onPin: { model.togglePin(readings[cardIndex].id) }
                 )
-                .frame(width: rect.width, height: RailLayout.cardHeight)
+                .frame(width: rect.width, height: rect.height)
                 .position(x: rect.midX, y: rect.midY)
                 .id(readings[cardIndex].id)
                 .transition(
@@ -211,6 +212,8 @@ struct RingLabel: View {
         case .failed: return "—"
         case .ready: break
         }
+        // Quotas have no money or token figures: always show the share used.
+        if reading.isQuota { return Format.percent(reading.fraction) }
         switch display {
         case .percent: return Format.percent(reading.fraction)
         case .moneyAndPercent: return Format.money(reading.spent, currency: currency)
@@ -220,6 +223,7 @@ struct RingLabel: View {
 
     private var secondary: String? {
         guard reading.state == .ready else { return nil }
+        if reading.isQuota { return display == .percent ? nil : "quota" }
         switch display {
         case .percent: return nil
         case .moneyAndPercent: return Format.percent(reading.fraction)

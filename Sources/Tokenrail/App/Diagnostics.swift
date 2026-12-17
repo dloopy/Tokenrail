@@ -28,8 +28,19 @@ enum Diagnostics {
             for tracker in prefs.trackers {
                 switch outcomes[tracker.id] {
                 case .sample(let s):
-                    let model = s.topModel.map(ModelNaming.displayName) ?? tracker.name
-                    print("  \(model): $\(String(format: "%.2f", s.costUSD)) · \(Format.tokens(s.tokens.total)) tokens · \(s.sourceLabel)")
+                    let name = tracker.connector.sourceName ?? tracker.name
+                    if s.quotas.isEmpty {
+                        print("  \(name): $\(String(format: "%.2f", s.costUSD)) · \(Format.tokens(s.tokens.total)) tokens · \(s.sourceLabel)")
+                    } else {
+                        print("  \(name): \(s.sourceLabel)")
+                    }
+                    for model in s.models {
+                        print("    \(ModelNaming.displayName(for: model.model)): $\(String(format: "%.2f", model.costUSD))")
+                    }
+                    for quota in s.quotas {
+                        let reset = quota.resetsAt.map { " · resets \($0.formatted(.relative(presentation: .named)))" } ?? ""
+                        print("    \(quota.label): \(Int((quota.usedFraction * 100).rounded()))% used\(reset)")
+                    }
                 case .failure(let e): print("  \(tracker.name): \(e.message)")
                 default: print("  \(tracker.name): –")
                 }

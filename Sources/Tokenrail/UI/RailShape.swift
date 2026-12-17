@@ -13,16 +13,18 @@ struct RailShape: Shape {
     var railBottom: CGFloat
     var cardExtent: CGFloat
     var cardCentreY: CGFloat
+    var cardHeight: CGFloat = RailLayout.cardBaseHeight
 
     var animatableData: AnimatablePair<
         AnimatablePair<CGFloat, CGFloat>,
-        AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
+        AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>>
     > {
-        get { .init(.init(railWidth, railTop), .init(railBottom, .init(cardExtent, cardCentreY))) }
+        get { .init(.init(railWidth, railTop), .init(.init(railBottom, cardHeight), .init(cardExtent, cardCentreY))) }
         set {
             railWidth = newValue.first.first
             railTop = newValue.first.second
-            railBottom = newValue.second.first
+            railBottom = newValue.second.first.first
+            cardHeight = newValue.second.first.second
             cardExtent = newValue.second.second.first
             cardCentreY = newValue.second.second.second
         }
@@ -47,7 +49,7 @@ struct RailShape: Shape {
         if cardExtent > 0.5 {
             // The card swells from a droplet to full height as it extrudes.
             let grow = min(1, cardExtent / (RailLayout.cardExtent * 0.55))
-            let height = RailLayout.ringDiameter * 0.7 + (RailLayout.cardHeight - RailLayout.ringDiameter * 0.7) * grow
+            let height = RailLayout.ringDiameter * 0.7 + (cardHeight - RailLayout.ringDiameter * 0.7) * grow
             let cardFillet = min(RailLayout.cardFillet, cardExtent * 0.5)
             let cardCorner = min(RailLayout.cardCorner, cardExtent * 0.5, height / 2)
             let clearance = corner + cardFillet

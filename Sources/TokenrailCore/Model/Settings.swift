@@ -17,7 +17,8 @@ public enum Provider: String, Codable, CaseIterable, Sendable {
         switch self {
         case .anthropic: [.claudeCodeLogs, .anthropicAPI, .none]
         case .openAI: [.codexLogs, .openAIAPI, .none]
-        case .google, .custom: [.none]
+        case .google: [.antigravity, .none]
+        case .custom: [.none]
         }
     }
 }
@@ -38,6 +39,9 @@ public enum LiveConnector: String, Codable, CaseIterable, Sendable {
     case anthropicAPI
     /// OpenAI organization costs API (needs an Admin key).
     case openAIAPI
+    /// Plan quotas from the Antigravity app or `agy` CLI running on this Mac,
+    /// read from its loopback-only language server.
+    case antigravity
 
     public var title: String {
         switch self {
@@ -46,6 +50,20 @@ public enum LiveConnector: String, Codable, CaseIterable, Sendable {
         case .codexLogs: "Codex CLI"
         case .anthropicAPI: "Admin API"
         case .openAIAPI: "Admin API"
+        case .antigravity: "Antigravity"
+        }
+    }
+
+    /// Name shown as the card title in Live mode, where one ring covers
+    /// every model the source reports.
+    public var sourceName: String? {
+        switch self {
+        case .none: nil
+        case .claudeCodeLogs: "Claude Code"
+        case .codexLogs: "Codex"
+        case .anthropicAPI: "Anthropic API"
+        case .openAIAPI: "OpenAI API"
+        case .antigravity: "Antigravity"
         }
     }
 
@@ -53,11 +71,15 @@ public enum LiveConnector: String, Codable, CaseIterable, Sendable {
         switch self {
         case .anthropicAPI: .anthropicAdmin
         case .openAIAPI: .openAIAdmin
-        case .none, .claudeCodeLogs, .codexLogs: nil
+        case .none, .claudeCodeLogs, .codexLogs, .antigravity: nil
         }
     }
 
-    public var isLocal: Bool { self == .claudeCodeLogs || self == .codexLogs }
+    /// Never talks to anything beyond this Mac.
+    public var isLocal: Bool { self == .claudeCodeLogs || self == .codexLogs || self == .antigravity }
+
+    /// Backed by the on-disk log index (`LogUsageStore`).
+    public var readsLogs: Bool { self == .claudeCodeLogs || self == .codexLogs }
 }
 
 public enum RingDisplay: String, Codable, CaseIterable, Sendable {
@@ -144,7 +166,7 @@ public struct Tracker: Codable, Identifiable, Hashable, Sendable {
 }
 
 public struct Preferences: Codable, Equatable, Sendable {
-    public static let currentSchema = 1
+    public static let currentSchema = 2
     public static let maxTrackers = 5
 
     public var schemaVersion: Int
@@ -225,6 +247,8 @@ public struct Preferences: Codable, Equatable, Sendable {
             t.dailyBudget = finite(t.dailyBudget, 0, 1_000_000, 5)
             t.rates = t.rates.sanitized()
             if !t.provider.connectors.contains(t.connector) { t.connector = .none }
+            // Schema 2 added Antigravity; Google trackers had no live source before.
+            if schemaVersion < 2, t.provider == .google, t.connector == .none { t.connector = .antigravity }
             return t
         }
         if s.trackers.isEmpty { s.trackers = Preferences.defaultTrackers }
@@ -276,7 +300,7 @@ public struct Preferences: Codable, Equatable, Sendable {
             dailyBudget: 4.99,
             rates: TokenRates(input: 2, output: 12, cacheWrite5m: 2, cacheWrite1h: 2, cacheRead: 0.2),
             manualDailyTokens: TokenCounts(input: 150_000, output: 40_000),
-            connector: .none
+            connector: .antigravity
         ),
     ]
 }

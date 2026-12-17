@@ -1,0 +1,20 @@
+{
+  "userStatus": {
+    "name": "Example User",
+    "planStatus": { "availablePromptCredits": 500 },
+    "cascadeModelConfigData": {
+      "clientModelConfigs": [
+        { "label": "Gemini 4 Hydrogen (High)", "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M525" },
+          "quotaInfo": { "remainingFraction": 0.6, "resetTime": "2026-12-24T06:00:25Z" } },
+        { "label": "Gemini 4 Hydrogen (Low)", "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M527" },
+          "quotaInfo": { "remainingFraction": 0.75, "resetTime": "2026-12-24T06:00:25Z" } },
+        { "label": "Gemini 4 Neon", "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M536" },
+          "quotaInfo": { "resetTime": "2026-12-18T01:00:00Z" } },
+        { "label": "Gemini 4 Carbon", "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M670" },
+          "quotaInfo": {} },
+        { "label": "Claude Opus 5.5", "disabled": true, "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M538" },
+          "quotaInfo": { "remainingFraction": 1, "resetTime": "2026-12-24T06:00:25Z" } }
+      ]
+    }
+  }
+}

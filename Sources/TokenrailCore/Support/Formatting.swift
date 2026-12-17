@@ -47,4 +47,15 @@ public enum Format {
         let digits = usdPerMillion < 1 ? 3 : 2
         return "$" + usdPerMillion.formatted(.number.precision(.fractionLength(digits)).locale(Locale(identifier: "en_US")))
     }
+
+    /// Time left until `date`, compact: "now", "42m", "5h 10m", "6d 3h".
+    public static func countdown(to date: Date, now: Date = Date()) -> String {
+        let seconds = date.timeIntervalSince(now)
+        guard seconds.isFinite, seconds >= 60 else { return "now" }
+        let minutes = Int(seconds / 60)
+        let days = minutes / 1_440, hours = (minutes % 1_440) / 60, mins = minutes % 60
+        if days > 0 { return hours > 0 ? "\(days)d \(hours)h" : "\(days)d" }
+        if hours > 0 { return mins > 0 ? "\(hours)h \(mins)m" : "\(hours)h" }
+        return "\(mins)m"
+    }
 }

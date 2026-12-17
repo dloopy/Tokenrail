@@ -29,7 +29,52 @@ enum SnapshotMode {
             return model
         }
 
+        // Live mode with a fixed, plausible sample: several Claude models, an
+        // idle Codex, and Antigravity quotas.
+        let now = Date()
+        let liveOutcomes: [String: TrackerOutcome] = [
+            "openai": .sample(UsageSample(
+                tokens: TokenCounts(input: 210_000, output: 31_000, cacheRead: 650_000), costUSD: 1.12,
+                models: [ModelUsage(model: "gpt-6.2-sol", costUSD: 0.86), ModelUsage(model: "gpt-6.3-astra", costUSD: 0.26)],
+                series: [0, 0, 0.1, 0.3, 0.2, 0.4, 0.12], isEstimate: true, sourceLabel: "Local logs · API-equivalent"
+            )),
+            "anthropic": .sample(UsageSample(
+                tokens: TokenCounts(input: 1_200_000, output: 240_000, cacheWrite5m: 600_000, cacheRead: 7_000_000), costUSD: 3.02,
+                models: [
+                    ModelUsage(model: "claude-fable-5-2", costUSD: 1.64),
+                    ModelUsage(model: "claude-opus-5-5", costUSD: 0.98),
+                    ModelUsage(model: "claude-sonnet-5-5", costUSD: 0.31),
+                    ModelUsage(model: "claude-haiku-5-5", costUSD: 0.06),
+                    ModelUsage(model: "claude-sonnet-4-5", costUSD: 0.03),
+                ],
+                series: [0.1, 0.3, 0.2, 0.6, 0.9, 0.5, 0.42], isEstimate: true, sourceLabel: "Local logs · API-equivalent"
+            )),
+            "google": .sample(UsageSample(
+                tokens: .zero, costUSD: 0,
+                quotas: [
+                    QuotaUsage(label: "Gemini 4 Hydrogen", usedFraction: 0.38, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600)),
+                    QuotaUsage(label: "Gemini 4 Neon", usedFraction: 0.12, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600)),
+                ],
+                isEstimate: false, sourceLabel: "Antigravity · plan quota", hasTokenCounts: false
+            )),
+        ]
+        func liveModel(hover id: String?, configure: (inout Preferences) -> Void = { _ in }) -> AppModel {
+            let m = makeModel { $0.autoHide = false; $0.dataMode = .live; configure(&$0) }
+            m.loadForSnapshot(liveOutcomes)
+            m.isExpanded = true
+            if let id { m.hover(id) }
+            return m
+        }
+
         let scenes: [(String, AppModel)] = [
+            ("live-models", liveModel(hover: "anthropic")),
+            ("live-quota", liveModel(hover: "google")),
+            ("live-top", liveModel(hover: "openai")),
+            ("live-costs", {
+                let m = liveModel(hover: nil)
+                m.openSettings(.costs)
+                return m
+            }()),
             ("rail-card", {
                 let m = makeModel { $0.autoHide = false }
                 m.isExpanded = true

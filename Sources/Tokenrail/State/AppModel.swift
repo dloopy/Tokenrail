@@ -83,7 +83,9 @@ final class AppModel {
     var railPosition: Double { dragPosition ?? settings.railPosition }
 
     func layout(for size: CGSize) -> RailLayout {
-        RailLayout(panelSize: size, count: max(readings.count, 1), position: railPosition)
+        let index = activeCardIndex ?? lastCardIndex
+        let rows = readings.indices.contains(index) ? DetailCard.lines(for: readings[index], currency: settings.currency.code).count : 0
+        return RailLayout(panelSize: size, count: max(readings.count, 1), position: railPosition, cardRows: rows)
     }
 
     var hasUnsavedChanges: Bool { draft.sanitized() != settings }
@@ -133,6 +135,11 @@ final class AppModel {
         readings = ReadingBuilder.build(settings: settings, outcomes: outcomes)
     }
 
+    /// Fixed outcomes, for offscreen snapshots of Live-mode states.
+    func loadForSnapshot(_ outcomes: [String: TrackerOutcome]) {
+        readings = ReadingBuilder.build(settings: settings, outcomes: outcomes)
+    }
+
     private func loadOutcomes(_ settings: Preferences) async -> [String: TrackerOutcome] {
         let trackers = settings.visibleTrackers
         let now = Date()
@@ -149,9 +156,9 @@ final class AppModel {
 
     private func liveOutcomes(trackers: [Tracker], settings: Preferences, now: Date, calendar: Calendar) async -> [String: TrackerOutcome] {
         let source = LiveUsageSource(store: logStore, secrets: secrets)
-        let local = trackers.filter { $0.connector.isLocal }
+        let local = trackers.filter { $0.connector.readsLogs }
         let remote = trackers.filter { $0.connector.secret != nil }
-        let other = trackers.filter { $0.connector == .none }
+        let other = trackers.filter { !$0.connector.readsLogs && $0.connector.secret == nil }
 
         if !local.isEmpty {
             let firstRun = !(await logStore.hasIndexed)

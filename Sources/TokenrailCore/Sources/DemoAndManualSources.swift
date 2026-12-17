@@ -81,7 +81,6 @@ public struct DemoUsageSource: UsageSource {
         return UsageSample(
             tokens: total,
             costUSD: activeRates.cost(of: total),
-            topModel: nil,
             series: series,
             isEstimate: true,
             sourceLabel: "Demo · \(Format.multiplier(multiplier)) example rates"

@@ -5,13 +5,22 @@ import Foundation
 public struct LiveUsageSource: UsageSource {
     public typealias BilledFetcher = @Sendable (LiveConnector, String, DateInterval) async throws -> BilledUsage
 
+    public typealias QuotaFetcher = @Sendable () async throws -> [QuotaUsage]
+
     let store: LogUsageStore
     let secrets: any SecretStore
     let fetchBilled: BilledFetcher
+    let fetchQuotas: QuotaFetcher
 
-    public init(store: LogUsageStore, secrets: any SecretStore, fetchBilled: BilledFetcher? = nil) {
+    public init(
+        store: LogUsageStore, secrets: any SecretStore,
+        antigravity: AntigravityClient? = nil,
+        fetchBilled: BilledFetcher? = nil, fetchQuotas: QuotaFetcher? = nil
+    ) {
         self.store = store
         self.secrets = secrets
+        let antigravity = antigravity ?? AntigravityClient()
+        self.fetchQuotas = fetchQuotas ?? { try await antigravity.fetchQuotas() }
         self.fetchBilled = fetchBilled ?? { connector, key, interval in
             switch connector {
             case .anthropicAPI: try await AnthropicAnalyticsClient(apiKey: key).fetch(interval)
@@ -52,6 +61,19 @@ public struct LiveUsageSource: UsageSource {
             let buckets = await store.buckets(kind: kind, in: interval)
             return .sample(Self.aggregate(buckets, tracker: tracker, period: period, interval: interval, starts: starts))
 
+        case .antigravity:
+            do {
+                let quotas = try await fetchQuotas()
+                return .sample(UsageSample(
+                    tokens: .zero, costUSD: 0, quotas: quotas, isEstimate: false,
+                    sourceLabel: "Antigravity · plan quota", hasTokenCounts: false
+                ))
+            } catch let error as UsageError {
+                return .failure(error)
+            } catch {
+                return .failure(.appNotRunning("Antigravity"))
+            }
+
         case .anthropicAPI, .openAIAPI:
             guard let secret = tracker.connector.secret,
                   let key = (try? secrets.read(secret)) ?? nil, !key.isEmpty
@@ -73,7 +95,7 @@ public struct LiveUsageSource: UsageSource {
     ) -> UsageSample {
         var tokens = TokenCounts.zero
         var cost = 0.0
-        var costByModel: [String: Double] = [:]
+        var byModel: [String: ModelUsage] = [:]
         var series = Array(repeating: 0.0, count: starts.count)
         let fallback = tracker.rates.sanitized()
 
@@ -84,17 +106,17 @@ public struct LiveUsageSource: UsageSource {
             let bucketCost = rates.cost(of: bucket.tokens)
             tokens += bucket.tokens
             cost += bucketCost
-            costByModel[bucket.model, default: 0] += bucketCost
+            byModel[bucket.model, default: ModelUsage(model: bucket.model, costUSD: 0)].costUSD += bucketCost
+            byModel[bucket.model]?.tokens += bucket.tokens
             if let index = period.bucketIndex(for: hourStart, starts: starts) { series[index] += bucketCost }
         }
-        let label = tracker.connector == .claudeCodeLogs ? "Claude Code logs" : "Codex logs"
         return UsageSample(
             tokens: tokens,
             costUSD: cost,
-            topModel: costByModel.max { $0.value < $1.value }?.key,
+            models: byModel.values.filter { $0.costUSD > 0 || $0.tokens.total > 0 },
             series: series,
             isEstimate: true,
-            sourceLabel: "\(label) · API-equivalent"
+            sourceLabel: "Local logs · API-equivalent"
         )
     }
 
@@ -110,7 +132,7 @@ public struct LiveUsageSource: UsageSource {
         return UsageSample(
             tokens: billed.tokens,
             costUSD: billed.costUSD,
-            topModel: billed.topModel,
+            models: billed.costByModel.map { ModelUsage(model: $0.key, costUSD: $0.value) },
             series: series,
             isEstimate: false,
             sourceLabel: "Billed · updates every few hours",
