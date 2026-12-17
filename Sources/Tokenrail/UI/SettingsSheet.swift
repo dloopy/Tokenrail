@@ -162,6 +162,49 @@ private struct SidebarTab: View {
     }
 }
 
+/// Connects Claude Code's plan limits through its status line. Applies
+/// immediately (it edits Claude Code's settings, not Tokenrail's).
+private struct ClaudeLimitsRow: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Claude plan limits")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.primaryText)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(model.claudeTapError == nil ? Theme.tertiaryText : Color.orange.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(model.claudeTapInstalled ? "Disconnect" : "Connect") {
+                model.setClaudeTap(!model.claudeTapInstalled)
+            }
+            .buttonStyle(PressScaleStyle())
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(model.claudeTapInstalled ? Theme.secondaryText : .black)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(Capsule().fill(model.claudeTapInstalled ? Color.white.opacity(0.08) : Color.white))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
+        .animation(Theme.snappy, value: model.claudeTapInstalled)
+    }
+
+    private var detail: String {
+        if let error = model.claudeTapError { return error }
+        guard model.claudeTapInstalled else {
+            return "Reads your 5-hour and weekly limits from Claude Code's status line. Your status line keeps working."
+        }
+        guard let seen = model.claudeLimitsSeenAt else { return "Connected. Limits appear after Claude's next reply." }
+        return "Connected · updated \(seen.formatted(.relative(presentation: .named)))"
+    }
+}
+
 private struct LiveSourcesSection: View {
     @Bindable var model: AppModel
 
@@ -197,6 +240,11 @@ private struct LiveSourcesSection: View {
 
             ForEach(neededKeys, id: \.self) { key in
                 KeyRow(model: model, key: key)
+                    .transition(.opacity.combined(with: .offset(y: -4)))
+            }
+
+            if model.draft.trackers.contains(where: { $0.connector == .claudeCodeLogs }) {
+                ClaudeLimitsRow(model: model)
                     .transition(.opacity.combined(with: .offset(y: -4)))
             }
 

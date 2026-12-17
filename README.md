@@ -37,6 +37,10 @@ with what you've spent and what's left. Move away and everything tucks back into
       zstd-compressed), indexed locally. Costs are API-equivalent at published list prices.
     - **Codex plan limits** (5-hour and weekly), read from the same logs. When they're known, the Codex
       ring shows the tightest one, since that's what actually stops you.
+    - **Claude plan limits** (Pro / Max): Claude Code only shares them with your status line, so
+      Tokenrail can add a small tap in front of it (Settings → Sources → **Claude plan limits →
+      Connect**, or `Tokenrail --claude-statusline install`). Your own status line keeps running unchanged,
+      and **Disconnect** restores your settings exactly.
     - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
       Keychain. These figures are billed amounts.
     - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The

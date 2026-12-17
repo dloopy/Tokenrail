@@ -42,6 +42,11 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
   `typicalDailyUSD`, the mean of *active* days over the 30 days before today, scaled to the period
   (`BudgetBasis.typicalDay`). Only fixed budgets can be "over"; beating your typical day is a busy day.
 - When a reading has plan limits, the ring shows the tightest one and money moves to the card.
+- Claude Code's limits only reach the status line. `StatusLineInstaller` wraps `statusLine.command` as
+  `i=$(cat); printf … | <tap> & printf … | { <original> }` plus a marker line, editing only that
+  value's byte span (a tiny top-level JSON scanner), so the file's order and formatting survive.
+  `Tokenrail --claude-statusline-tap` exits before AppKit starts (~15 ms) and writes `PlanLimits` for
+  `LiveUsageSource`, which ignores snapshots older than 7 days.
 - `DetailCard.lines(for:)` decides the card's rows (at most four, the tail folded into "N other models").
   `AppModel.layout(for:)` feeds that count to `RailLayout`, so the slab's outline, the card and the hit
   area all grow together. `RailShape` animates the card's height along with its position.

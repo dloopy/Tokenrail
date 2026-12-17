@@ -51,6 +51,7 @@ public struct PlanLimits: Codable, Equatable, Sendable {
             switch windowMinutes {
             case 10_080: return "Weekly limit"
             case 1_440: return "Daily limit"
+            case 43_200: return "Monthly limit"
             case let m where m >= 60 && m % 60 == 0: return "\(m / 60)-hour limit"
             case let m: return "\(m)-minute limit"
             }
@@ -67,6 +68,9 @@ public struct PlanLimits: Codable, Equatable, Sendable {
         self.windows = windows
         self.planType = planType
     }
+
+    /// Snapshots older than a week say nothing useful about any window.
+    public func isFresh(now: Date) -> Bool { now.timeIntervalSince1970 - observedAt < 7 * 86_400 }
 
     /// Quotas as of `now`. A window whose reset time has passed since the
     /// snapshot has started over, so it reads 0% until the CLI reports again.

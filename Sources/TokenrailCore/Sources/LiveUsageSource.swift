@@ -6,17 +6,21 @@ public struct LiveUsageSource: UsageSource {
     public typealias BilledFetcher = @Sendable (LiveConnector, String, DateInterval) async throws -> BilledUsage
 
     public typealias QuotaFetcher = @Sendable () async throws -> [QuotaUsage]
+    public typealias LimitsLoader = @Sendable () -> PlanLimits?
 
     let store: LogUsageStore
     let secrets: any SecretStore
     let fetchBilled: BilledFetcher
     let fetchQuotas: QuotaFetcher
+    let claudeLimits: LimitsLoader
 
     public init(
         store: LogUsageStore, secrets: any SecretStore,
         antigravity: AntigravityClient? = nil,
-        fetchBilled: BilledFetcher? = nil, fetchQuotas: QuotaFetcher? = nil
+        fetchBilled: BilledFetcher? = nil, fetchQuotas: QuotaFetcher? = nil,
+        claudeLimits: LimitsLoader? = nil
     ) {
+        self.claudeLimits = claudeLimits ?? { ClaudeStatusLine.load() }
         self.store = store
         self.secrets = secrets
         let antigravity = antigravity ?? AntigravityClient()
@@ -65,7 +69,9 @@ public struct LiveUsageSource: UsageSource {
             let today = calendar.startOfDay(for: now)
             let history = DateInterval(start: calendar.date(byAdding: .day, value: -30, to: today) ?? today, end: today.addingTimeInterval(-1))
             sample.typicalDailyUSD = Self.typicalDay(await store.buckets(kind: kind, in: history), tracker: tracker, calendar: calendar)
-            if let limits = await store.planLimits(kind: kind) {
+            // Codex logs its limits; Claude Code's come from the status line tap.
+            let limits = kind == .codex ? await store.planLimits(kind: kind) : claudeLimits()
+            if let limits, limits.isFresh(now: now) {
                 sample.quotas = limits.quotas(now: now)
                 sample.sourceLabel = "Local logs · API prices"
             }

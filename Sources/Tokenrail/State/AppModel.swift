@@ -243,6 +243,26 @@ final class AppModel {
         if let index = readings.firstIndex(where: { $0.id == id }) { lastCardIndex = index }
     }
 
+    // MARK: Claude Code status line tap
+
+    private(set) var claudeTapInstalled = StatusLineInstaller.isInstalled()
+    private(set) var claudeTapError: String?
+    var claudeLimitsSeenAt: Date? {
+        ClaudeStatusLine.load().map { Date(timeIntervalSince1970: $0.observedAt) }
+    }
+
+    func setClaudeTap(_ on: Bool) {
+        do {
+            try StatusLineInstaller.apply(install: on, tapPath: StatusLineCommand.tapPath)
+            claudeTapError = nil
+            Haptics.confirm()
+        } catch {
+            claudeTapError = "Couldn't update ~/.claude/settings.json. Nothing was changed."
+        }
+        claudeTapInstalled = StatusLineInstaller.isInstalled()
+        refresh(force: true)
+    }
+
     /// Today → 7 days → 30 days → Today, from the card's period chip.
     func cyclePeriod() {
         let all = UsagePeriod.allCases

@@ -10,6 +10,7 @@ swift test                                    # swift-testing suites in Tests/To
 scripts/build-app.sh [--install]              # release .app (hardened runtime, ad-hoc signed)
 .build/debug/Tokenrail --snapshot /tmp/snap   # offscreen PNGs of every UI state (use for visual checks)
 .build/release/Tokenrail --diagnose           # index real local logs, print totals (numbers only)
+Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap in ~/.claude/settings.json
 ```
 
 ## Architecture
@@ -39,3 +40,5 @@ scripts/build-app.sh [--install]              # release .app (hardened runtime, 
 - Codex writes `*.jsonl.zst` now (decoded via vendored `CZstd`). Its `rate_limits` ride on token_count
   refreshes that repeat totals: parse limits before the dedupe check.
 - Live budgets default to the typical active day (`autoBudget`). Only fixed budgets turn a ring "over".
+- `--claude-statusline-tap` runs on every Claude status line refresh: keep it before `NSApplication`, silent, fast.
+  Never reformat `~/.claude/settings.json`; `StatusLineInstaller` edits only the `statusLine` span.

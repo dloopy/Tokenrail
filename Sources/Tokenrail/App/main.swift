@@ -114,6 +114,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// Fast path for the Claude Code status line tap: runs on every status line
+// refresh, so it must not touch AppKit, and gives up after 3 s no matter what.
+if CommandLine.arguments.contains("--claude-statusline-tap") {
+    alarm(3)
+    ClaudeStatusLine.runTap()
+    exit(0)
+}
+// `Tokenrail --claude-statusline install|uninstall|status`
+if let flag = CommandLine.arguments.firstIndex(of: "--claude-statusline") {
+    let action = CommandLine.arguments.indices.contains(flag + 1) ? CommandLine.arguments[flag + 1] : "status"
+    exit(StatusLineCommand.run(action))
+}
+
 let app = NSApplication.shared
 if let flag = CommandLine.arguments.firstIndex(of: "--snapshot") {
     let path = CommandLine.arguments.indices.contains(flag + 1) ? CommandLine.arguments[flag + 1] : "docs/images"
