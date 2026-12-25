@@ -166,6 +166,8 @@ public enum StatusLineInstaller {
     /// copy of the previous file next to it.
     public static func apply(install: Bool, tapPath: String, settingsURL: URL = defaultSettingsURL()) throws {
         let fm = FileManager.default
+        // People keep this file in a dotfiles repo: edit the real file, not the link.
+        let settingsURL = settingsURL.resolvingSymlinksInPath()
         let exists = fm.fileExists(atPath: settingsURL.path)
         let text = exists ? (try? String(contentsOf: settingsURL, encoding: .utf8)) : "{}\n"
         guard let text else { throw Failure.unreadableSettings }
@@ -180,9 +182,9 @@ public enum StatusLineInstaller {
         } else {
             try fm.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
+        // This file can hold API keys, so keep its permissions exactly (0600 if new).
         let permissions = (try? fm.attributesOfItem(atPath: settingsURL.path)[.posixPermissions]) as? NSNumber
-        try Data(updated.utf8).write(to: settingsURL, options: .atomic)
-        if let permissions { try? fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: settingsURL.path) }
+        try SecureFile.replace(settingsURL, with: Data(updated.utf8), permissions: permissions?.intValue ?? 0o600)
     }
 
     public static func isInstalled(settingsURL: URL = defaultSettingsURL()) -> Bool {

@@ -5,12 +5,24 @@ public protocol HTTPTransport: Sendable {
     func get(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
-/// Hardened `URLSession`: ephemeral (no disk cache, no cookies, no credential
-/// storage), HTTPS only, short timeouts.
-public struct URLSessionTransport: HTTPTransport {
-    private let session: URLSession
+/// Refuses every redirect. `URLSession` would otherwise repeat custom headers,
+/// such as an admin key or a CSRF token, to wherever the response points.
+class RedirectRefuser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
+    }
+}
 
-    public init() {
+/// Hardened `URLSession`: ephemeral (no disk cache, no cookies, no credential
+/// storage), HTTPS to the two provider hosts only, no redirects, short timeouts.
+public struct URLSessionTransport: HTTPTransport {
+    static let allowedHosts: Set<String> = ["api.anthropic.com", "api.openai.com"]
+
+    /// Shared, because a session with a delegate lives until it's invalidated.
+    private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 40
@@ -21,12 +33,19 @@ public struct URLSessionTransport: HTTPTransport {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         config.waitsForConnectivity = false
-        session = URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: RedirectRefuser(), delegateQueue: nil)
+    }()
+
+    public init() {}
+
+    static func isAllowed(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", let host = url.host else { return false }
+        return allowedHosts.contains(host)
     }
 
     public func get(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard request.url?.scheme == "https" else { throw UsageError.badResponse }
-        let (data, response) = try await session.data(for: request)
+        guard Self.isAllowed(request.url) else { throw UsageError.badResponse }
+        let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw UsageError.badResponse }
         return (data, http)
     }

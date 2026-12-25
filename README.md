@@ -74,9 +74,41 @@ with what you've spent and what's left. Move away and everything tucks back into
   from anywhere.
 - Respects **Reduce Motion**, labels every ring for **VoiceOver**, and supports € / $ / £.
 
+## Private by design
+
+- **Your prompts and code stay on your Mac.** Tokenrail reads token counts, model names, times and folder names
+  from your local logs. It never stores or sends message content.
+- **No account, analytics or auto-update.** It makes no internet requests unless you add an Admin API key, and
+  then it contacts only the provider that key belongs to.
+- **Keys live in your macOS Keychain**, never in a file.
+- **You can check all of this.** The code is here, the only third-party code is Zstandard's decoder, and
+  [SECURITY.md](SECURITY.md) lists what the app reads, writes and contacts, along with its limits.
+
 ## Install
 
-Requires macOS 14+ and Xcode 16+ (Swift 6). Built and tuned on a 14" MacBook Pro M1 Pro running macOS 26.
+Requires an Apple Silicon Mac with macOS 14 or later.
+
+### Download
+
+1. Get `Tokenrail-<version>.zip` from [Releases](https://github.com/dloopy/Mac-widget/releases), unzip it and
+   drag **Tokenrail** to Applications.
+2. Open it. macOS will say it can't verify the app, because it isn't notarized by Apple (that needs a paid
+   developer account). Click **Done**.
+3. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Tokenrail.
+   You only do this once per download.
+
+To check first that GitHub built your download from this source code, use the
+[GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify Tokenrail-*.zip --repo dloopy/Mac-widget
+```
+
+If you'd rather not bypass the warning, build it yourself.
+
+### Build from source
+
+Needs Xcode 16+ (Swift 6). Built and tuned on a 14" MacBook Pro M1 Pro running macOS 26.
 
 ```bash
 scripts/build-app.sh            # → build/Tokenrail.app (release, hardened runtime, ad-hoc signed)
@@ -85,6 +117,12 @@ scripts/build-app.sh --install  # also copies it to /Applications and launches i
 
 The menu bar ring opens the summary, plus Settings, Refresh Now and Quit. macOS asks once whether Tokenrail
 may send notifications; both the menu bar number and the alerts can be turned off in Settings.
+
+### Uninstall
+
+1. In Settings, **Disconnect** Claude plan limits, remove any saved Admin key and turn off **Open at login**.
+2. Quit Tokenrail and delete it from Applications.
+3. Delete `~/Library/Application Support/Tokenrail`, and `~/.claude/settings.json.tokenrail-backup` if it exists.
 
 ## Use
 

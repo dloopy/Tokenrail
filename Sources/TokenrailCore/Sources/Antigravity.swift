@@ -152,8 +152,8 @@ public actor AntigravityClient {
 }
 
 /// Transport for the loopback language server: refuses any host other than
-/// 127.0.0.1, and accepts the server's self-signed certificate for that host
-/// only.
+/// 127.0.0.1, follows no redirects, and accepts the server's self-signed
+/// certificate for that host only.
 public final class LoopbackTransport: NSObject, HTTPTransport, URLSessionDelegate {
     private let session: URLSession
 
@@ -182,7 +182,7 @@ public final class LoopbackTransport: NSObject, HTTPTransport, URLSessionDelegat
         return (data, http)
     }
 
-    private final class TrustLoopback: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private final class TrustLoopback: RedirectRefuser, @unchecked Sendable {
         func urlSession(
             _ session: URLSession, didReceive challenge: URLAuthenticationChallenge
         ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {

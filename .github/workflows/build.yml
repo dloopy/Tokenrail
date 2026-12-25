@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # macOS minutes are metered on private repos, so plain pushes build only once it's public.
+    if: github.event_name != 'push' || github.ref_type == 'tag' || !github.event.repository.private
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag matches the app version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+      - run: swift test
+      - run: scripts/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tokenrail
+          path: build/Tokenrail-*.zip*
+          if-no-files-found: error
+
+  # Signed proof that the zip was built from this repo at this commit. Kept in
+  # its own job so the signing permission is never available to build scripts.
+  attest:
+    needs: build
+    if: github.ref_type == 'tag' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Tokenrail
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: Tokenrail-*.zip

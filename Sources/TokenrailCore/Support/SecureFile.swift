@@ -2,16 +2,36 @@ import Foundation
 
 /// Writes app data so that only the current user can read it.
 public enum SecureFile {
-    /// Atomically writes `data`, creating the parent directory with 0700 and
-    /// the file with 0600 permissions.
+    /// Atomically writes `data`, keeping the parent directory at 0700 and the
+    /// file at 0600. The directory belongs to this app: don't use this for
+    /// files in shared folders.
     public static func write(_ data: Data, to url: URL) throws {
         let fm = FileManager.default
         let directory = url.deletingLastPathComponent()
         if !fm.fileExists(atPath: directory.path) {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
-        try data.write(to: url, options: [.atomic])
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try replace(url, with: data, permissions: 0o600)
+    }
+
+    /// Swaps in new contents atomically. The temporary file is created with
+    /// its final permissions, so the data is never briefly readable by others.
+    static func replace(_ url: URL, with data: Data, permissions: Int) throws {
+        let temporary = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(UUID().uuidString)")
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(permissions))
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            guard fchmod(descriptor, mode_t(permissions)) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            unlink(temporary.path)
+            throw error
+        }
     }
 
     /// `~/Library/Application Support/Tokenrail`.

@@ -117,12 +117,12 @@ struct ProjectTests {
     }
 
     @Test func namesTheFolderTheSessionStartedIn() {
-        #expect(name("/Users/me/dev/bar-game/scripts/samples", "-Users-me-dev-bar-game") == "bar-game")
+        #expect(name("/Users/me/dev/my-game/scripts/samples", "-Users-me-dev-my-game") == "my-game")
         #expect(name("/Users/me/dev/My app/src", "-Users-me-dev-My-app") == "My app")
-        #expect(name("/Users/me/dev/klave", nil) == "klave")
-        #expect(name("/Users/me/dev/klave", "-somewhere-else") == "klave")
-        #expect(name("/Users/me/dev/klave/.claude/worktrees/fix-1/src", "-Users-me-dev-klave--claude-worktrees-fix-1") == "klave")
-        #expect(name("/Users/me/dev/klave/.scratch/ninth/art", "-Users-me-dev-klave--scratch-ninth") == "klave")
+        #expect(name("/Users/me/dev/webapp", nil) == "webapp")
+        #expect(name("/Users/me/dev/webapp", "-somewhere-else") == "webapp")
+        #expect(name("/Users/me/dev/webapp/.claude/worktrees/fix-1/src", "-Users-me-dev-webapp--claude-worktrees-fix-1") == "webapp")
+        #expect(name("/Users/me/dev/webapp/.scratch/ninth/art", "-Users-me-dev-webapp--scratch-ninth") == "webapp")
     }
 
     @Test func labelsBackgroundToolsAndHome() {

@@ -5,8 +5,7 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 ## Secrets
 
-- Admin keys are stored **only in the login Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
-  never synchronised). They never go into the settings file, the index, logs, or UI state. The paste
+- Admin keys are stored **only in the login Keychain**, and never synced to iCloud. They never go into the settings file, the index, logs, or UI state. The paste
   field is cleared right after a save.
 - Keys are validated before storage: expected prefix, 24–512 characters, ASCII `[A-Za-z0-9_-]` only.
   This also rules out header injection via CR/LF.
@@ -17,7 +16,9 @@ design goal is that neither can leak, whether through the app, its files, or its
 ## Network
 
 - Only two internet hosts are ever contacted: `api.anthropic.com` and `api.openai.com`, and only when a
-  tracker is set to **Admin API**. Demo, Manual and local-log modes make **no network requests**.
+  tracker is set to **Admin API**. Demo, Manual and local-log modes make **no network requests**. The
+  transport refuses any other host.
+- Redirects are never followed, so a response can't send a key or token somewhere else.
 - The **Antigravity** source talks only to `127.0.0.1`, to the language server that Antigravity (or the
   `agy` CLI) runs for you:
   - Candidates come from `agy`'s daemon files and from `language_server` processes inside
@@ -38,7 +39,7 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 - Off until you click **Connect** (or run `--claude-statusline install`). It edits only the
   `statusLine.command` entry in `~/.claude/settings.json`: the rest of the file is kept byte for byte, a
-  copy is saved as `settings.json.tokenrail-backup`, and **Disconnect** restores the original command exactly.
+  copy is saved as `settings.json.tokenrail-backup`, permissions and symlinks are kept, and **Disconnect** restores the original command exactly.
 - Your existing command still runs on the same input, inside a brace group. The tap runs in the
   background, prints nothing, gives up after 3 s, and reads at most 1 MB of stdin.
 - From the payload it keeps only `rate_limits` numbers (used %, reset time). It never stores the model,
@@ -54,8 +55,8 @@ design goal is that neither can leak, whether through the app, its files, or its
   never opened. The index also remembers log file paths and each Codex session's directory so it can
   resume reading. Message content is never retained or written anywhere.
 - Symlinks are skipped. Only regular `*.jsonl` files under the two CLI directories are read.
-- Settings and the index live in `~/Library/Application Support/Tokenrail` (directory 0700, files 0600)
-  and are written atomically. A corrupt settings file is moved aside and never partially trusted.
+- Settings and the index live in `~/Library/Application Support/Tokenrail` (directory 0700, files 0600,
+  enforced on every write) and are written atomically. A corrupt settings file is moved aside and never partially trusted.
   Every loaded value is sanitised: finite numbers, bounded ranges, unique ids, valid connectors.
 
 - `limit-alerts.json` (0600) holds limit names, levels and reset times. Notifications are local, and their text
@@ -71,6 +72,20 @@ design goal is that neither can leak, whether through the app, its files, or its
   in its README) to read Codex's compressed logs. Decoded output is capped at 1 GiB per file, and corrupt
   input is rejected.
 
+## Releases
+
+- Release zips are built by GitHub Actions from a tagged commit, with actions pinned to exact commits, and
+  carry a build attestation: `gh attestation verify Tokenrail-*.zip --repo dloopy/Mac-widget`.
+- They're ad-hoc signed and **not notarized**, so Apple hasn't scanned them and macOS warns on first launch.
+  The signature shows the app is intact, not who made it. The attestation shows where it came from.
+
+## Known limits
+
+- The app isn't sandboxed: it has to read `~/.claude` and `~/.codex`, which the sandbox blocks.
+- Like any app, it can't protect its data from other malware already running as your user.
+- Admin keys are powerful. Add one only if you need billed amounts, and revoke it at the provider if you stop
+  using Tokenrail.
+
 ## Reporting
 
-Open a private security advisory on the GitHub repository.
+Please don't open a public issue. Use **Security → Report a vulnerability** on the GitHub repository.

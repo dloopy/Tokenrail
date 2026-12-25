@@ -8,6 +8,7 @@ Edge-docked macOS rail showing AI token spend per model as budget rings. See REA
 swift build                                   # debug
 swift test                                    # swift-testing suites in Tests/TokenrailCoreTests
 scripts/build-app.sh [--install]              # release .app (hardened runtime, ad-hoc signed)
+scripts/package.sh                            # build + zip + checksum; releases: docs/RELEASING.md
 .build/debug/Tokenrail --snapshot /tmp/snap   # offscreen PNGs of every UI state (use for visual checks)
 .build/release/Tokenrail --diagnose           # index real local logs, print totals and project names
 Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap in ~/.claude/settings.json
@@ -42,6 +43,8 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 - Live budgets default to the typical active day (`autoBudget`). Only fixed budgets turn a ring "over".
 - Changing what `LogUsageStore` indexes means bumping `State.version` (rebuilds from logs, ~20 s).
 - Never stat project folders to name them: it triggers a Documents permission prompt. `ProjectNaming` is text-only.
+- `URLSession` repeats custom headers across redirects. Every session needs a `RedirectRefuser` delegate.
+- `SecureFile.write` forces its folder to 0700: only for Tokenrail's own folder. Elsewhere use `SecureFile.replace`.
 - `UNUserNotificationCenter` crashes outside an app bundle. `Notifier` guards for it; keep the guard.
 - `--claude-statusline-tap` runs on every Claude status line refresh: keep it before `NSApplication`, silent, fast.
   Never reformat `~/.claude/settings.json`; `StatusLineInstaller` edits only the `statusLine` span.
