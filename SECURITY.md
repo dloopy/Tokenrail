@@ -39,7 +39,7 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 - Off until you click **Connect** (or run `--claude-statusline install`). It edits only the
   `statusLine.command` entry in `~/.claude/settings.json`: the rest of the file is kept byte for byte, a
-  copy is saved as `settings.json.tokenrail-backup`, permissions and symlinks are kept, and **Disconnect** restores the original command exactly.
+  copy is kept in Tokenrail's private folder until you disconnect, permissions and symlinks are kept, and **Disconnect** restores the original command exactly.
 - Your existing command still runs on the same input, inside a brace group. The tap runs in the
   background, prints nothing, gives up after 3 s, and reads at most 1 MB of stdin.
 - From the payload it keeps only `rate_limits` numbers (used %, reset time). It never stores the model,

@@ -122,7 +122,7 @@ may send notifications; both the menu bar number and the alerts can be turned of
 
 1. In Settings, **Disconnect** Claude plan limits, remove any saved Admin key and turn off **Open at login**.
 2. Quit Tokenrail and delete it from Applications.
-3. Delete `~/Library/Application Support/Tokenrail`, and `~/.claude/settings.json.tokenrail-backup` if it exists.
+3. Delete `~/Library/Application Support/Tokenrail`.
 
 ## Use
 

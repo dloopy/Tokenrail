@@ -163,8 +163,14 @@ public enum StatusLineInstaller {
     // MARK: File operations
 
     /// Installs or removes the tap in `~/.claude/settings.json`, keeping a
-    /// copy of the previous file next to it.
-    public static func apply(install: Bool, tapPath: String, settingsURL: URL = defaultSettingsURL()) throws {
+    /// copy of the previous file in Tokenrail's private folder while the tap
+    /// is installed. Not next to the original: the file can hold API keys and
+    /// may live in a dotfiles repo.
+    public static func apply(
+        install: Bool, tapPath: String, settingsURL: URL = defaultSettingsURL(),
+        support: URL = SecureFile.supportDirectory()
+    ) throws {
+        let backup = support.appending(path: "claude-settings-backup.json")
         let fm = FileManager.default
         // People keep this file in a dotfiles repo: edit the real file, not the link.
         let settingsURL = settingsURL.resolvingSymlinksInPath()
@@ -176,15 +182,14 @@ public enum StatusLineInstaller {
         guard (try? JSONSerialization.jsonObject(with: Data(updated.utf8))) != nil else { throw Failure.unreadableSettings }
 
         if exists {
-            let backup = settingsURL.appendingPathExtension("tokenrail-backup")
-            try? fm.removeItem(at: backup)
-            try fm.copyItem(at: settingsURL, to: backup)
+            if install { try SecureFile.write(Data(text.utf8), to: backup) }
         } else {
             try fm.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
         // This file can hold API keys, so keep its permissions exactly (0600 if new).
         let permissions = (try? fm.attributesOfItem(atPath: settingsURL.path)[.posixPermissions]) as? NSNumber
         try SecureFile.replace(settingsURL, with: Data(updated.utf8), permissions: permissions?.intValue ?? 0o600)
+        if !install { try? fm.removeItem(at: backup) }
     }
 
     public static func isInstalled(settingsURL: URL = defaultSettingsURL()) -> Bool {

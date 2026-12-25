@@ -89,25 +89,32 @@ struct HardeningTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let real = folder.appending(path: "dotfiles-settings.json")
         let link = folder.appending(path: "settings.json")
+        let support = folder.appending(path: "support")
+        let backup = support.appending(path: "claude-settings-backup.json")
         let original = "{\n  \"model\": \"opus\"\n}\n"
         try Data(original.utf8).write(to: real)
         try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: real.path)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
 
-        try StatusLineInstaller.apply(install: true, tapPath: "/Applications/T.app/T", settingsURL: link)
+        try StatusLineInstaller.apply(install: true, tapPath: "/Applications/T.app/T", settingsURL: link, support: support)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == real.path)
         #expect(StatusLineInstaller.isInstalled(settingsURL: real))
         #expect(try mode(real) == 0o640)
+        // The backup may hold API keys: private, and never beside the dotfiles.
+        #expect(try mode(backup) == 0o600)
+        #expect(try String(contentsOf: backup, encoding: .utf8) == original)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["dotfiles-settings.json", "settings.json", "support"])
 
-        try StatusLineInstaller.apply(install: false, tapPath: "/Applications/T.app/T", settingsURL: link)
+        try StatusLineInstaller.apply(install: false, tapPath: "/Applications/T.app/T", settingsURL: link, support: support)
         #expect(try JSONSerialization.jsonObject(with: Data(contentsOf: real)) as? [String: String] == ["model": "opus"])
+        #expect(!FileManager.default.fileExists(atPath: backup.path))
     }
 
     @Test func newClaudeSettingsArePrivate() throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "settings.json")
-        try StatusLineInstaller.apply(install: true, tapPath: "/Applications/T.app/T", settingsURL: url)
+        try StatusLineInstaller.apply(install: true, tapPath: "/Applications/T.app/T", settingsURL: url, support: folder.appending(path: "support"))
         #expect(try mode(url) == 0o600)
     }
 }
