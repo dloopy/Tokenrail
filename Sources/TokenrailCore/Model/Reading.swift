@@ -18,6 +18,15 @@ public struct ModelLine: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One project's spend across every local source, in the display currency.
+public struct ProjectLine: Identifiable, Equatable, Sendable {
+    public var id: String { name }
+    public var name: String
+    public var spent: Double
+    /// Share of all spend that has a project, 0 … 1.
+    public var share: Double
+}
+
 /// One model's plan quota, for quota-metered trackers.
 public struct QuotaLine: Identifiable, Equatable, Sendable {
     public var id: String { name }
@@ -25,8 +34,12 @@ public struct QuotaLine: Identifiable, Equatable, Sendable {
     /// 0 … 1 of the allowance used.
     public var used: Double
     public var resetsAt: Date?
+    public var windowMinutes: Int?
+    public var observedAt: Date?
 
-    public init(name: String, used: Double, resetsAt: Date?) {
+    public init(name: String, used: Double, resetsAt: Date?, windowMinutes: Int? = nil, observedAt: Date? = nil) {
+        self.windowMinutes = windowMinutes
+        self.observedAt = observedAt
         self.name = name
         self.used = used
         self.resetsAt = resetsAt
@@ -56,6 +69,8 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     public var state: State
     /// Per-model split, largest first. Empty when the source can't attribute.
     public var models: [ModelLine] = []
+    /// Spend per project folder. Shares are filled in by `ReadingBuilder.projects`.
+    public var projects: [ProjectLine] = []
     /// Plan limits or quotas. Non-empty means the ring shows the tightest
     /// one, since that's what actually stops you; money stays in the card.
     public var quotas: [QuotaLine] = []
@@ -126,13 +141,14 @@ public enum ReadingBuilder {
                     // card lists them.
                     reading.title = name
                 }
-                reading.quotas = sample.quotas.map { QuotaLine(name: $0.label, used: $0.usedFraction, resetsAt: $0.resetsAt) }
+                reading.quotas = sample.quotas.map { QuotaLine(name: $0.label, used: $0.usedFraction, resetsAt: $0.resetsAt, windowMinutes: $0.windowMinutes, observedAt: $0.observedAt) }
                 if !sample.hasCost {
                     reading.hasCost = false
                     reading.budget = 0
                     reading.spent = 0
                 } else if settings.dataMode == .live {
                     reading.models = modelLines(sample.models, total: sample.costUSD, currency: currency)
+                    reading.projects = sample.projects.map { ProjectLine(name: $0.name, spent: currency.fromUSD($0.costUSD), share: 0) }
                     if tracker.autoBudget, let typical = sample.typicalDailyUSD {
                         reading.budget = currency.fromUSD(typical) * days
                         reading.budgetBasis = .typicalDay
@@ -163,6 +179,17 @@ public enum ReadingBuilder {
             merged[name] = line
         }
         return merged.values.sorted { $0.spent != $1.spent ? $0.spent > $1.spent : $0.name < $1.name }
+    }
+
+    /// Spend per project across all readings, largest first.
+    public static func projects(_ readings: [TrackerReading]) -> [ProjectLine] {
+        var spent: [String: Double] = [:]
+        for project in readings.flatMap(\.projects) { spent[project.name, default: 0] += project.spent }
+        let total = spent.values.reduce(0, +)
+        guard total > 0 else { return [] }
+        return spent.filter { $0.value > 0 }
+            .map { ProjectLine(name: $0.key, spent: $0.value, share: $0.value / total) }
+            .sorted { $0.spent != $1.spent ? $0.spent > $1.spent : $0.name < $1.name }
     }
 
     /// Money totals. Sources without money figures are left out.

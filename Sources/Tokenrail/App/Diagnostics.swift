@@ -2,7 +2,8 @@ import Foundation
 import TokenrailCore
 
 /// `Tokenrail --diagnose [--index <path>]` builds (or updates) the local log
-/// index and prints per-period totals. Prints numbers only, never content.
+/// index and prints per-period totals. Prints numbers, model names and
+/// project folder names, never content.
 enum Diagnostics {
     static func run(arguments: [String]) async {
         let indexPath = arguments.firstIndex(of: "--index").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
@@ -47,6 +48,15 @@ enum Diagnostics {
                 case .failure(let e): print("  \(tracker.name): \(e.message)")
                 default: print("  \(tracker.name): –")
                 }
+            }
+            let readings = ReadingBuilder.build(settings: prefs, outcomes: outcomes)
+            for reading in readings {
+                for quota in reading.quotas { if let pace = quota.paceText() { print("  \(reading.title) \(quota.name): \(pace)") } }
+            }
+            if let bar = MenuBarSummary.make(readings, currency: prefs.currency.code, period: period) { print("  menu bar: \(bar.text)") }
+            print("  where it went (\(prefs.currency.code.rawValue)):")
+            for project in ReadingBuilder.projects(readings).prefix(12) {
+                print("    \(project.name): \(Format.money(project.spent, currency: prefs.currency.code)) · \(Format.percent(project.share))")
             }
         }
     }

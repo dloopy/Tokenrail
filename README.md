@@ -1,6 +1,7 @@
 # Tokenrail
 
-**How much did I spend on AI tokens today?** Tokenrail answers that from the edge of your screen.
+**Will my AI plan last until it resets, and what is eating it?** Tokenrail answers that from your menu
+bar and the edge of your screen.
 
 It's a liquid black rail welded to the right edge of your Mac, with one budget ring per model.
 Touch the edge and the rail flows out. Hover a ring and a card grows out of the slab
@@ -16,8 +17,22 @@ with what you've spent and what's left. Move away and everything tucks back into
   <img src="docs/images/live-top.png" width="360" alt="Live mode: Codex card with plan limits and models">
 </p>
 
+<p align="center">
+  <img src="docs/images/menu-dark.png" width="300" alt="Menu bar summary: limits with their pace, and spend per project">
+</p>
+
 ## Features
 
+- **Always in sight.** The menu bar ring fills to the plan limit most likely to stop you, with its number
+  beside it (`72% · 1h 10m` means it runs out in 1h 10m). Click it for every limit and where your spend went.
+  Without plan limits it shows what you've spent.
+- **Pace, not just percent.** "On pace for 60% by reset" or "Runs out in 1h 10m, resets in 2h": each limit
+  is projected at your average rate since its window opened. Nothing is claimed in the first 10% of a window.
+- **Alerts that stay quiet.** A notification when a limit will run out before it resets, when it's nearly
+  gone, and when one you'd almost used up starts over. Each fires once per window, and never for a limit
+  that will last anyway.
+- **Where it went.** Claude Code and Codex spend per project folder, including tools that run agents in the
+  background.
 - **Edge-native.** No Dock icon and no window to manage. The rail sleeps as three hairline meters on the
   screen edge and wakes on touch (with a 90 ms dwell, so a quick pass doesn't trigger it). It floats over
   every Space and full-screen app and never takes focus from what you're doing.
@@ -68,12 +83,15 @@ scripts/build-app.sh            # → build/Tokenrail.app (release, hardened run
 scripts/build-app.sh --install  # also copies it to /Applications and launches it
 ```
 
-The menu bar shows a small ring icon with Settings, Refresh Now and Quit.
+The menu bar ring opens the summary, plus Settings, Refresh Now and Quit. macOS asks once whether Tokenrail
+may send notifications; both the menu bar number and the alerts can be turned off in Settings.
 
 ## Use
 
 | Do | Get |
 | --- | --- |
+| Glance at the menu bar | The limit most likely to stop you |
+| Click the menu bar ring | Every limit with its pace, and spend per project |
 | Push the pointer against the right screen edge | The rail flows out |
 | Hover a ring | Its card extrudes: spent, left, the split per model, source, sparkline |
 | Click a ring or the pin | The card stays open |
@@ -99,7 +117,7 @@ not money, so its ring isn't counted in the € total.
 
 ```bash
 swift build                                 # debug build
-swift test                                  # 41 tests: parsing, indexing, pricing, API shapes, security
+swift test                                  # parsing, indexing, pricing, pace, alerts, API shapes, security
 .build/debug/Tokenrail --snapshot docs/images   # render every UI state offscreen to PNG
 .build/release/Tokenrail --diagnose             # index local logs and print per-period totals
 ```

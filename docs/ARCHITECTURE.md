@@ -5,7 +5,8 @@ Sources/
 ├── CZstd/                    vendored Zstandard decoder (BSD), for Codex's .jsonl.zst logs
 ├── TokenrailCore/            UI-free domain layer (100% unit-testable)
 │   ├── Model/                BrandMark, Preferences, Tracker, TokenCounts/TokenRates, PriceBook,
-│   │                         ModelNaming, UsagePeriod, TrackerReading + ReadingBuilder
+│   │                         ModelNaming, ProjectNaming, UsagePeriod, TrackerReading +
+│   │                         ReadingBuilder, PaceForecast + MenuBarSummary, LimitAlerts
 │   ├── Sources/              UsageSource implementations
 │   │   ├── DemoAndManualSources.swift
 │   │   ├── LogLineParser.swift     Claude Code + Codex JSONL → LogUsageEvent
@@ -17,9 +18,9 @@ Sources/
 │                             SVGPath (path-data parser for the brand marks)
 └── Tokenrail/                AppKit + SwiftUI shell
     ├── App/                  main (AppDelegate, status item), EdgePanel + EdgeController,
-    │                         Platform (Keychain, login item, hotkey, haptics), Snapshot, Diagnostics
+    │                         Platform (Keychain, login item, hotkey, haptics), Notifier, Snapshot, Diagnostics
     ├── State/AppModel.swift  @Observable, @MainActor single source of truth
-    └── UI/                   RailLayout, RailShape, UsageRing, DetailCard, SettingsSheet, Controls
+    └── UI/                   RailLayout, RailShape, UsageRing, DetailCard, SettingsSheet, GlanceView, Controls
 ```
 
 ## Data flow
@@ -47,6 +48,12 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
   value's byte span (a tiny top-level JSON scanner), so the file's order and formatting survive.
   `Tokenrail --claude-statusline-tap` exits before AppKit starts (~15 ms) and writes `PlanLimits` for
   `LiveUsageSource`, which ignores snapshots older than 7 days.
+- `PaceForecast` projects a limit at its average rate since the window opened, measured up to `observedAt`
+  (not now), so an old snapshot doesn't look like slow use. `mostUrgent` ranks used up, then running out
+  soonest, then highest level; the menu bar and the card's pace line both follow it.
+- After each refresh `AppModel.onReadingsUpdated` updates the status item and, in Live mode, feeds
+  `LimitAlerts`. That's a pure state machine (at most one alert of each kind per window) saved in
+  `limit-alerts.json`, so relaunching doesn't repeat an alert. `Notifier` only delivers.
 - `DetailCard.lines(for:)` decides the card's rows (at most four, the tail folded into "N other models").
   `AppModel.layout(for:)` feeds that count to `RailLayout`, so the slab's outline, the card and the hit
   area all grow together. `RailShape` animates the card's height along with its position.
@@ -85,7 +92,7 @@ fillets never collide with its caps.
 
 ## Log index
 
-`LogUsageStore` (an actor) keeps an index of hour × model aggregates plus a byte cursor per file.
+`LogUsageStore` (an actor) keeps an index of hour × model × project aggregates plus a byte cursor per file.
 
 - Files are memory-mapped. Lines are found with `memchr`, and a `memmem` marker check runs before any
   JSON parse.
@@ -94,6 +101,10 @@ fillets never collide with its caps.
   64-bit FNV-1a hash of `message.id|requestId`.
 - On first sight of a file larger than 8 MB, a timestamp binary search skips everything older than the
   32-day window.
+- A message's `cwd` follows `cd`, so `ProjectNaming` walks up it to the directory whose encoded form matches
+  Claude Code's session folder: that's where the session started. Codex uses its first `turn_context`.
+  Hidden subfolders (worktrees, scratch) fold into the project. It works on text only, because looking at the
+  folders would trigger macOS's Documents permission prompt.
 - Partial trailing lines (a CLI mid-write) wait for their newline. Truncated or replaced files are
   detected by size and inode.
 - Codex re-emits identical `token_count` events, so usage is counted only when the running total moves.

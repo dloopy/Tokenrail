@@ -53,6 +53,8 @@ final class AppModel {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var apiCache: [String: (fetched: Date, outcome: TrackerOutcome)] = [:]
     @ObservationIgnored private var ticker: Timer?
+    /// Fresh numbers have landed: menu bar and alerts follow.
+    @ObservationIgnored var onReadingsUpdated: (() -> Void)?
     @ObservationIgnored var onSettingsApplied: ((_ old: Preferences, _ new: Preferences) -> Void)?
 
     static let apiTTL: TimeInterval = 10 * 60
@@ -122,6 +124,7 @@ final class AppModel {
             }
             self.lastUpdated = Date()
             self.refreshTask = nil
+            self.onReadingsUpdated?()
         }
     }
 

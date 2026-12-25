@@ -125,6 +125,10 @@ private struct SidebarTab: View {
                 VStack(spacing: 12) {
                     Toggle(isOn: $model.draft.autoHide) { rowLabel("Tuck into the edge", "Reveal by touching the right edge") }
                     Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", "Show or hide from anywhere") }
+                    if model.draft.dataMode == .live {
+                        Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Usage in the menu bar", "The limit most likely to stop you, or your spend") }
+                        Toggle(isOn: $model.draft.limitAlerts) { rowLabel("Limit alerts", "When a limit will run out early, and when it resets") }
+                    }
                     Toggle(isOn: $model.draft.launchAtLogin) { rowLabel("Open at login", nil) }
                 }
                 .toggleStyle(PillToggleStyle())
@@ -379,6 +383,9 @@ private struct CostsTab: View {
                 .foregroundStyle(Theme.primaryText)
             }
 
+            let projects = ReadingBuilder.projects(readings)
+            if !projects.isEmpty { ProjectTable(projects: projects, period: model.settings.period, currency: code) }
+
             Text(note)
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.tertiaryText)
@@ -444,6 +451,39 @@ private struct CostsTab: View {
             Text(value).foregroundStyle(Theme.secondaryText).monospacedDigit()
         }
         .font(.system(size: 11))
+    }
+}
+
+/// Spend per project folder, from local logs.
+private struct ProjectTable: View {
+    let projects: [ProjectLine]
+    let period: UsagePeriod
+    let currency: CurrencyCode
+    private static let limit = 8
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "Where it went · \(period.title)")
+            ForEach(projects.prefix(Self.limit)) { row($0.name, spent: $0.spent, share: $0.share) }
+            let rest = projects.dropFirst(Self.limit)
+            if !rest.isEmpty {
+                row("\(rest.count) more", spent: rest.reduce(0) { $0 + $1.spent }, share: rest.reduce(0) { $0 + $1.share })
+                    .opacity(0.6)
+            }
+        }
+    }
+
+    private func row(_ name: String, spent: Double, share: Double) -> some View {
+        HStack(spacing: 10) {
+            Text(name).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(Format.money(spent, currency: currency)).foregroundStyle(Theme.secondaryText)
+            Text(Format.percent(share)).frame(width: 38, alignment: .trailing)
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(Theme.primaryText)
+        .accessibilityElement(children: .combine)
     }
 }
 

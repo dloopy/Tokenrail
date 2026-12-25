@@ -68,6 +68,10 @@ struct DetailCard: View {
     static func context(for reading: TrackerReading, currency: CurrencyCode, period: UsagePeriod, isLive: Bool) -> String? {
         guard isLive, reading.state == .ready else { return nil }
         if reading.isQuota {
+            // Where the limit is heading beats explaining the ring.
+            if let quota = reading.quotas.mostUrgent(), let pace = quota.paceText(withReset: false) {
+                return reading.quotas.count > 1 ? "\(quota.shortName): \(pace.prefix(1).lowercased())\(pace.dropFirst())" : pace
+            }
             return reading.quotas.count > 1 ? "Ring shows the tightest limit" : nil
         }
         guard reading.hasCost else { return nil }
@@ -115,7 +119,7 @@ struct DetailCard: View {
                 if let context = Self.context(for: reading, currency: currency, period: period, isLive: isLive) {
                     Text(context)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Theme.tertiaryText)
+                        .foregroundStyle(reading.quotas.contains { $0.isAtRisk() } ? Color.orange.opacity(0.9) : Theme.tertiaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(height: Self.contextHeight, alignment: .bottomLeading)
@@ -129,7 +133,8 @@ struct DetailCard: View {
                         }
                     }
                     .padding(.top, RailLayout.cardRowsGap)
-                }            case .loading(let progress):
+                }
+            case .loading(let progress):
                 VStack(alignment: .leading, spacing: 4) {
                     Text(progress.map { "Indexing logs · \(Int($0 * 100))%" } ?? "Loading…")
                         .font(.system(size: 17, weight: .medium))

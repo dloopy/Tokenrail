@@ -14,6 +14,17 @@ public struct ModelUsage: Equatable, Sendable {
     }
 }
 
+/// Spend attributed to one project folder within a tracker.
+public struct ProjectUsage: Equatable, Sendable {
+    public var name: String
+    public var costUSD: Double
+
+    public init(name: String, costUSD: Double) {
+        self.name = name
+        self.costUSD = costUSD.isFinite ? max(0, costUSD) : 0
+    }
+}
+
 /// A plan quota for one model (or model family), as reported by tools that
 /// meter usage as a share of an allowance rather than in money.
 public struct QuotaUsage: Equatable, Sendable {
@@ -22,8 +33,14 @@ public struct QuotaUsage: Equatable, Sendable {
     /// 0 … 1 share of the allowance already used.
     public var usedFraction: Double
     public var resetsAt: Date?
+    /// Length of the window, when the source reports it.
+    public var windowMinutes: Int?
+    /// When the level was measured; `nil` means just now.
+    public var observedAt: Date?
 
-    public init(label: String, usedFraction: Double, resetsAt: Date?) {
+    public init(label: String, usedFraction: Double, resetsAt: Date?, windowMinutes: Int? = nil, observedAt: Date? = nil) {
+        self.windowMinutes = windowMinutes
+        self.observedAt = observedAt
         self.label = label
         self.usedFraction = usedFraction.isFinite ? min(max(usedFraction, 0), 1) : 0
         self.resetsAt = resetsAt
@@ -81,7 +98,9 @@ public struct PlanLimits: Codable, Equatable, Sendable {
             return QuotaUsage(
                 label: window.title,
                 usedFraction: expired ? 0 : window.usedPercent / 100,
-                resetsAt: expired ? nil : reset
+                resetsAt: expired ? nil : reset,
+                windowMinutes: window.windowMinutes,
+                observedAt: Date(timeIntervalSince1970: observedAt)
             )
         }
     }
@@ -94,6 +113,8 @@ public struct UsageSample: Equatable, Sendable {
     /// Per-model split, most expensive first. Empty when the source can't
     /// attribute spend to models.
     public var models: [ModelUsage]
+    /// Per-project split, most expensive first. Only local logs know it.
+    public var projects: [ProjectUsage]
     /// Per-model quotas. When non-empty the tracker is metered as a share of
     /// a plan allowance and `costUSD` is not meaningful.
     public var quotas: [QuotaUsage]
@@ -116,7 +137,7 @@ public struct UsageSample: Equatable, Sendable {
     public var topModel: String? { models.first?.model }
 
     public init(
-        tokens: TokenCounts, costUSD: Double, models: [ModelUsage] = [], quotas: [QuotaUsage] = [],
+        tokens: TokenCounts, costUSD: Double, models: [ModelUsage] = [], projects: [ProjectUsage] = [], quotas: [QuotaUsage] = [],
         series: [Double] = [], isEstimate: Bool, sourceLabel: String, hasTokenCounts: Bool = true,
         hasCost: Bool = true, typicalDailyUSD: Double? = nil
     ) {
@@ -125,6 +146,7 @@ public struct UsageSample: Equatable, Sendable {
         self.tokens = tokens
         self.costUSD = costUSD.isFinite ? max(0, costUSD) : 0
         self.models = models.sorted { $0.costUSD != $1.costUSD ? $0.costUSD > $1.costUSD : $0.model < $1.model }
+        self.projects = projects.sorted { $0.costUSD != $1.costUSD ? $0.costUSD > $1.costUSD : $0.name < $1.name }
         self.quotas = quotas.sorted { $0.usedFraction != $1.usedFraction ? $0.usedFraction > $1.usedFraction : $0.label < $1.label }
         self.series = series
         self.isEstimate = isEstimate

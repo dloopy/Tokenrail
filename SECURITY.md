@@ -49,12 +49,17 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 ## Local data
 
-- Transcripts are opened read-only and memory-mapped. Only numeric usage fields, model ids and timestamps
-  are extracted, and message content is never retained or written anywhere.
+- Transcripts are opened read-only and memory-mapped. Only numeric usage fields, model ids, timestamps
+  and working directories are extracted. Directories become project folder names; the folders themselves are
+  never opened. The index also remembers log file paths and each Codex session's directory so it can
+  resume reading. Message content is never retained or written anywhere.
 - Symlinks are skipped. Only regular `*.jsonl` files under the two CLI directories are read.
 - Settings and the index live in `~/Library/Application Support/Tokenrail` (directory 0700, files 0600)
   and are written atomically. A corrupt settings file is moved aside and never partially trusted.
   Every loaded value is sanitised: finite numbers, bounded ranges, unique ids, valid connectors.
+
+- `limit-alerts.json` (0600) holds limit names, levels and reset times. Notifications are local, and their text
+  contains only a tool name, a limit and times, never project names.
 
 ## Process
 

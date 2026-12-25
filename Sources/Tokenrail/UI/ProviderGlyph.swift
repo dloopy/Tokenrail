@@ -1,12 +1,13 @@
 import SwiftUI
 import TokenrailCore
 
-/// The provider's brand mark (see `BrandMark`), tinted white. Custom
+/// The provider's brand mark (see `BrandMark`), white by default. Custom
 /// trackers get a neutral dot-in-ring. The Claude burst can spin while its
 /// ring is hovered.
 struct ProviderGlyph: View {
     let provider: Provider
     var spin: Bool = false
+    var tint: Color = .white
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -24,7 +25,7 @@ struct ProviderGlyph: View {
     }
 
     private func draw(in context: inout GraphicsContext, size s: CGFloat) {
-        let shading = GraphicsContext.Shading.color(.white)
+        let shading = GraphicsContext.Shading.color(tint)
         if let mark = BrandMark(provider: provider) {
             let half = BrandMark.viewBox / 2
             let scale = s / BrandMark.viewBox * mark.opticalScale

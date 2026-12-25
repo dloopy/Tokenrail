@@ -126,6 +126,7 @@ public struct LiveUsageSource: UsageSource {
         var tokens = TokenCounts.zero
         var cost = 0.0
         var byModel: [String: ModelUsage] = [:]
+        var byProject: [String: Double] = [:]
         var series = Array(repeating: 0.0, count: starts.count)
         let fallback = tracker.rates.sanitized()
 
@@ -136,6 +137,7 @@ public struct LiveUsageSource: UsageSource {
             let bucketCost = rates.cost(of: bucket.tokens)
             tokens += bucket.tokens
             cost += bucketCost
+            byProject[bucket.project ?? "Unknown", default: 0] += bucketCost
             byModel[bucket.model, default: ModelUsage(model: bucket.model, costUSD: 0)].costUSD += bucketCost
             byModel[bucket.model]?.tokens += bucket.tokens
             if let index = period.bucketIndex(for: hourStart, starts: starts) { series[index] += bucketCost }
@@ -144,6 +146,7 @@ public struct LiveUsageSource: UsageSource {
             tokens: tokens,
             costUSD: cost,
             models: byModel.values.filter { $0.costUSD > 0 || $0.tokens.total > 0 },
+            projects: byProject.map { ProjectUsage(name: $0.key, costUSD: $0.value) },
             series: series,
             isEstimate: true,
             sourceLabel: "Local logs · API prices"

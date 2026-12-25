@@ -1,6 +1,6 @@
 import Foundation
 
-/// Hour × model × token aggregate. The persisted index holds only these, so
+/// Hour × model × project token aggregate. The persisted index holds only these, so
 /// no transcript content is ever written to disk by this app.
 public struct UsageBucket: Codable, Hashable, Sendable {
     public var kind: LogKind
@@ -8,6 +8,8 @@ public struct UsageBucket: Codable, Hashable, Sendable {
     public var hour: Int32
     public var model: String
     public var tokens: TokenCounts
+    /// Name of the project folder, when the log says where it ran.
+    public var project: String? = nil
 }
 
 /// Incremental, crash-safe index over local CLI transcripts.
@@ -30,6 +32,7 @@ public actor LogUsageStore {
         var kind: LogKind
         var hour: Int32
         var model: String
+        var project: String?
     }
 
     struct Cursor: Codable, Equatable {
@@ -43,7 +46,8 @@ public actor LogUsageStore {
     }
 
     struct State: Codable {
-        static let version = 1
+        /// 2 added projects.
+        static let version = 2
         var version = State.version
         var cursors: [String: Cursor] = [:]
         var buckets: [Key: TokenCounts] = [:]
@@ -59,7 +63,7 @@ public actor LogUsageStore {
             version = try c.decode(Int.self, forKey: .version)
             cursors = try c.decode([String: Cursor].self, forKey: .cursors)
             let list = try c.decode([UsageBucket].self, forKey: .buckets)
-            buckets = Dictionary(list.map { (Key(kind: $0.kind, hour: $0.hour, model: $0.model), $0.tokens) }, uniquingKeysWith: +)
+            buckets = Dictionary(list.map { (Key(kind: $0.kind, hour: $0.hour, model: $0.model, project: $0.project), $0.tokens) }, uniquingKeysWith: +)
             let keys = try c.decode([UInt64].self, forKey: .seenKeys)
             let hours = try c.decode([Int32].self, forKey: .seenHours)
             seen = Dictionary(zip(keys, hours), uniquingKeysWith: max)
@@ -69,7 +73,7 @@ public actor LogUsageStore {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(version, forKey: .version)
             try c.encode(cursors, forKey: .cursors)
-            try c.encode(buckets.map { UsageBucket(kind: $0.key.kind, hour: $0.key.hour, model: $0.key.model, tokens: $0.value) }, forKey: .buckets)
+            try c.encode(buckets.map { UsageBucket(kind: $0.key.kind, hour: $0.key.hour, model: $0.key.model, tokens: $0.value, project: $0.key.project) }, forKey: .buckets)
             try c.encode(Array(seen.keys), forKey: .seenKeys)
             try c.encode(Array(seen.values), forKey: .seenHours)
         }
@@ -150,7 +154,7 @@ public actor LogUsageStore {
         let last = Int32(floor(interval.end.timeIntervalSince1970 / 3_600))
         return state.buckets.compactMap { key, tokens in
             guard key.kind == kind, key.hour >= first, key.hour <= last else { return nil }
-            return UsageBucket(kind: key.kind, hour: key.hour, model: key.model, tokens: tokens)
+            return UsageBucket(kind: key.kind, hour: key.hour, model: key.model, tokens: tokens, project: key.project)
         }
     }
 
@@ -189,6 +193,9 @@ extension LogUsageStore {
             var url: URL
             var size: UInt64
             var fileID: UInt64
+            /// First folder under the log root. Claude Code names it after
+            /// the directory the session started in.
+            var sessionFolder: String?
             var isCompressed: Bool { url.pathExtension == "zst" }
         }
 
@@ -236,10 +243,16 @@ extension LogUsageStore {
                 if let fraction { progress?(Progress(fraction: min(fraction, 1), isInitialIndex: isInitial)) }
             }
 
+            var projectNames: [[String?]: String?] = [:]
             for (index, job) in jobs.enumerated() {
                 let (cursor, events) = results.take(index)
                 state.cursors[cursorKey(job)] = cursor
-                for event in events { record(event, kind: job.kind, state: &state) }
+                for event in events {
+                    let origin = [event.cwd, job.sessionFolder]
+                    let project = projectNames[origin] ?? ProjectNaming.name(cwd: event.cwd, sessionFolder: job.sessionFolder)
+                    projectNames[origin] = .some(project)
+                    record(event, kind: job.kind, project: project, state: &state)
+                }
             }
             // Forget cursors for files that vanished or fell out of the window.
             let live = Set(jobs.map(cursorKey))
@@ -300,7 +313,9 @@ extension LogUsageStore {
                 else { continue }
                 let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
                 let fileID = (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
-                jobs.append(Job(kind: kind, url: url, size: UInt64(size), fileID: fileID))
+                let parts = url.pathComponents
+                let folder = kind == .claudeCode && enumerator.level > 1 ? parts[parts.count - enumerator.level] : nil
+                jobs.append(Job(kind: kind, url: url, size: UInt64(size), fileID: fileID, sessionFolder: folder))
             }
             return jobs
         }
@@ -385,14 +400,14 @@ extension LogUsageStore {
             return low
         }
 
-        static func record(_ event: LogUsageEvent, kind: LogKind, state: inout State) {
+        static func record(_ event: LogUsageEvent, kind: LogKind, project: String?, state: inout State) {
             let hour = Int32(floor(event.timestamp / 3_600))
             if let key = event.dedupeKey {
                 let hash = fnv1a(key)
                 guard state.seen[hash] == nil else { return }
                 state.seen[hash] = hour
             }
-            state.buckets[Key(kind: kind, hour: hour, model: event.model), default: .zero] += event.tokens
+            state.buckets[Key(kind: kind, hour: hour, model: event.model, project: project), default: .zero] += event.tokens
         }
 
         static func prune(_ state: inout State, since: Double) {

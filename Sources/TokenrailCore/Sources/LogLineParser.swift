@@ -9,6 +9,8 @@ public struct LogUsageEvent: Equatable, Sendable {
     /// Stable identity for de-duplication (Claude Code writes one line per
     /// streamed content block, all carrying the same usage).
     public var dedupeKey: String?
+    /// Working directory, used only to derive the project's name.
+    public var cwd: String? = nil
 }
 
 public enum LogKind: String, Codable, CaseIterable, Sendable {
@@ -45,7 +47,10 @@ public struct CodexFileState: Codable, Equatable, Sendable {
     public var lastTotal: Int64?
     /// Newest plan-limit snapshot seen in this file.
     public var limits: PlanLimits?
-    public init(model: String? = nil, lastTotal: Int64? = nil, limits: PlanLimits? = nil) {
+    /// Directory the session started in.
+    public var cwd: String?
+    public init(model: String? = nil, lastTotal: Int64? = nil, limits: PlanLimits? = nil, cwd: String? = nil) {
+        self.cwd = cwd
         self.model = model
         self.lastTotal = lastTotal
         self.limits = limits
@@ -88,7 +93,7 @@ public enum LogLineParser {
         let messageID = message["id"] as? String
         let requestID = object["requestId"] as? String
         let key = (messageID ?? requestID).map { "\($0)|\(requestID ?? "")" }
-        return LogUsageEvent(timestamp: timestamp, model: model, tokens: tokens, dedupeKey: key)
+        return LogUsageEvent(timestamp: timestamp, model: model, tokens: tokens, dedupeKey: key, cwd: object["cwd"] as? String)
     }
 
     // MARK: Codex
@@ -107,6 +112,7 @@ public enum LogLineParser {
 
         if type == "turn_context" {
             if let model = payload["model"] as? String, !model.isEmpty { state.model = model }
+            if state.cwd == nil { state.cwd = payload["cwd"] as? String }
             return nil
         }
         guard type == "event_msg",
@@ -141,7 +147,7 @@ public enum LogLineParser {
             cacheRead: cached
         )
         guard !tokens.isZero else { return nil }
-        return LogUsageEvent(timestamp: timestamp, model: state.model ?? "gpt", tokens: tokens, dedupeKey: nil)
+        return LogUsageEvent(timestamp: timestamp, model: state.model ?? "gpt", tokens: tokens, dedupeKey: nil, cwd: state.cwd)
     }
 
     /// `{"primary":{"used_percent":4.0,"window_minutes":300,"resets_at":…},

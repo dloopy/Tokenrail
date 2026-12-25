@@ -1,14 +1,17 @@
 import AppKit
+import SwiftUI
 import TokenrailCore
 
 /// Menu-bar-less agent app (LSUIElement): the rail on the screen edge plus a
-/// small status item for the things a rail can't do (quit, refresh).
+/// status item that keeps the most urgent limit in sight.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var model: AppModel!
     private var edge: EdgeController!
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
+    private let notifier = Notifier()
+    private let glanceItem = NSMenuItem()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let support = SecureFile.supportDirectory()
@@ -23,12 +26,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.apply(old: old, new: new)
         }
 
+        model.onReadingsUpdated = { [weak self] in self?.readingsUpdated() }
+        notifier.onOpen = { [weak self] in
+            guard let model = self?.model, !model.isSticky else { return }
+            model.toggleSticky()
+        }
+
         installStatusItem()
         configureHotKey(enabled: model.settings.hotKeyEnabled)
         if model.settings.launchAtLogin != LoginItem.isEnabled { LoginItem.set(model.settings.launchAtLogin) }
 
         edge.start()
         model.start()
+        if wantsAlerts(model.settings) { notifier.requestPermission() }
         observeSettingsSheet()
     }
 
@@ -37,6 +47,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if old.launchAtLogin != new.launchAtLogin, let error = LoginItem.set(new.launchAtLogin) {
             model.saveState = .failed(error)
         }
+        if wantsAlerts(new), !wantsAlerts(old) { notifier.requestPermission() }
+        updateStatusButton()
+    }
+
+    /// Demo and manual numbers aren't worth interrupting anyone for.
+    private func wantsAlerts(_ settings: Preferences) -> Bool {
+        settings.limitAlerts && settings.dataMode == .live
+    }
+
+    private func readingsUpdated() {
+        updateStatusButton()
+        if wantsAlerts(model.settings) { notifier.update(model.readings) }
     }
 
     private func configureHotKey(enabled: Bool) {
@@ -68,17 +90,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Status item
 
     private func installStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = Self.statusImage()
-        statusItem.button?.setAccessibilityLabel("Tokenrail")
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.imagePosition = .imageLeading
+        statusItem.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        updateStatusButton()
 
         let menu = NSMenu()
+        menu.delegate = self
+        menu.addItem(glanceItem)
+        menu.addItem(.separator())
         menu.addItem(item("Show Rail", #selector(toggleRail), key: "t", modifiers: [.control, .option]))
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(item("Refresh Now", #selector(refreshNow), key: "r"))
         menu.addItem(.separator())
         menu.addItem(item("Quit Tokenrail", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
         statusItem.menu = menu
+    }
+
+    /// The ring fills to the most urgent limit, with its number beside it.
+    private func updateStatusButton() {
+        guard let button = statusItem?.button else { return }
+        let settings = model.settings
+        let summary = settings.menuBarDetail && settings.dataMode == .live
+            ? MenuBarSummary.make(model.readings, currency: settings.currency.code, period: settings.period)
+            : nil
+        button.image = Self.statusImage(fraction: summary?.fraction ?? 0.75)
+        button.title = summary.map { " " + $0.text } ?? ""
+        button.toolTip = summary?.detail
+        button.setAccessibilityLabel(summary.map { "Tokenrail. \($0.detail)" } ?? "Tokenrail")
+    }
+
+    /// Built on opening, so countdowns are current.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let settings = model.settings
+        let host = NSHostingView(rootView: GlanceView(
+            readings: model.readings, currency: settings.currency.code, period: settings.period
+        ))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        glanceItem.view = host
+        if settings.dataMode == .live { model.refresh() }
     }
 
     private func item(_ title: String, _ action: Selector, key: String, modifiers: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) -> NSMenuItem {
@@ -92,8 +142,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() { model.openSettings() }
     @objc private func refreshNow() { model.refresh(force: true) }
 
-    /// Template glyph: a ring at three quarters.
-    private static func statusImage() -> NSImage {
+    /// Template glyph: a ring filled clockwise from the top.
+    private static func statusImage(fraction: Double) -> NSImage {
+        let sweep = 360 * CGFloat(min(max(fraction, 0), 1))
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             let centre = NSPoint(x: rect.midX, y: rect.midY)
             let track = NSBezierPath()
@@ -101,8 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             track.lineWidth = 1.6
             NSColor.black.withAlphaComponent(0.35).setStroke()
             track.stroke()
+            guard sweep > 0 else { return true }
             let arc = NSBezierPath()
-            arc.appendArc(withCenter: centre, radius: 6.5, startAngle: 90, endAngle: -180, clockwise: true)
+            arc.appendArc(withCenter: centre, radius: 6.5, startAngle: 90, endAngle: 90 - sweep, clockwise: true)
             arc.lineWidth = 2.4
             arc.lineCapStyle = .round
             NSColor.black.setStroke()

@@ -36,8 +36,8 @@ enum SnapshotMode {
             tokens: TokenCounts(input: 210_000, output: 31_000, cacheRead: 650_000), costUSD: 1.12,
             models: [ModelUsage(model: "gpt-6.2-sol", costUSD: 0.86), ModelUsage(model: "gpt-6.2-astra", costUSD: 0.26)],
             quotas: [
-                QuotaUsage(label: "5-hour limit", usedFraction: 0.04, resetsAt: now.addingTimeInterval(2 * 3_600 + 600)),
-                QuotaUsage(label: "Weekly limit", usedFraction: 0.30, resetsAt: now.addingTimeInterval(3 * 86_400 + 4 * 3_600)),
+                QuotaUsage(label: "5-hour limit", usedFraction: 0.04, resetsAt: now.addingTimeInterval(2 * 3_600 + 600), windowMinutes: 300),
+                QuotaUsage(label: "Weekly limit", usedFraction: 0.30, resetsAt: now.addingTimeInterval(3 * 86_400 + 4 * 3_600), windowMinutes: 10_080),
             ],
             series: [0, 0, 0.1, 0.3, 0.2, 0.4, 0.12], isEstimate: true,
             sourceLabel: "Local logs · API prices", typicalDailyUSD: 4.71
@@ -50,6 +50,10 @@ enum SnapshotMode {
         let claudeToday = UsageSample(
             tokens: TokenCounts(input: 1_200_000, output: 240_000, cacheWrite5m: 600_000, cacheRead: 21_000_000), costUSD: 10.99,
             models: [ModelUsage(model: "claude-opus-5-5", costUSD: 10.99)],
+            projects: [
+                ProjectUsage(name: "website", costUSD: 6.10), ProjectUsage(name: "mobile-app", costUSD: 3.35),
+                ProjectUsage(name: "claude-mem (background)", costUSD: 1.54),
+            ],
             series: [0, 0, 0, 0, 0, 0, 0, 1.2, 3.1, 4.2, 2.49], isEstimate: true,
             sourceLabel: "Local logs · API prices", typicalDailyUSD: 83.74
         )
@@ -71,7 +75,24 @@ enum SnapshotMode {
             return m
         }
 
+        // Claude limited and burning fast: the case the pace line exists for.
+        var claudeLimited = claudeToday
+        claudeLimited.quotas = [
+            QuotaUsage(label: "5-hour limit", usedFraction: 0.72, resetsAt: now.addingTimeInterval(2 * 3_600), windowMinutes: 300),
+            QuotaUsage(label: "Weekly limit", usedFraction: 0.45, resetsAt: now.addingTimeInterval(1.75 * 86_400), windowMinutes: 10_080),
+        ]
+        let limited = liveModel(hover: "anthropic", claude: claudeLimited)
+        for (name, scheme) in [("menu-dark", ColorScheme.dark), ("menu-light", .light)] {
+            render(
+                GlanceView(readings: limited.readings, currency: .eur, period: .today, now: now)
+                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
+                    .environment(\.colorScheme, scheme),
+                to: outputDirectory.appending(path: "\(name).png")
+            )
+        }
+
         let scenes: [(String, AppModel)] = [
+            ("live-pace", limited),
             ("live-models", liveModel(hover: "anthropic")),
             ("live-models-7d", liveModel(hover: "anthropic", period: .last7Days, claude: claudeWeek)),
             ("live-quota", liveModel(hover: "google")),
@@ -125,14 +146,18 @@ enum SnapshotMode {
             .frame(width: size.width, height: size.height)
             .transaction { $0.disablesAnimations = true }
 
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            guard let image = renderer.nsImage,
-                  let tiff = image.tiffRepresentation,
-                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-            else { continue }
-            try? png.write(to: outputDirectory.appending(path: "\(name).png"))
+            render(view, to: outputDirectory.appending(path: "\(name).png"))
         }
+    }
+
+    @MainActor
+    private static func render(_ view: some View, to url: URL) {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let tiff = renderer.nsImage?.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { return }
+        try? png.write(to: url)
     }
 
     /// 1024 pt app icon: the rail's slab as a squircle with three rings.

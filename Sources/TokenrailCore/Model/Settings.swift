@@ -187,6 +187,10 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var autoHide: Bool
     public var hotKeyEnabled: Bool
     public var launchAtLogin: Bool
+    /// Show the most urgent limit next to the menu bar icon (Live mode).
+    public var menuBarDetail: Bool
+    /// Notify when a plan limit is about to run out, and when it resets.
+    public var limitAlerts: Bool
     /// Vertical centre of the rail, 0 (top) … 1 (bottom).
     public var railPosition: Double
     public var pinnedTrackerID: String?
@@ -201,6 +205,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         autoHide: Bool = true,
         hotKeyEnabled: Bool = true,
         launchAtLogin: Bool = false,
+        menuBarDetail: Bool = true,
+        limitAlerts: Bool = true,
         railPosition: Double = 0.5,
         pinnedTrackerID: String? = nil
     ) {
@@ -214,6 +220,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         self.autoHide = autoHide
         self.hotKeyEnabled = hotKeyEnabled
         self.launchAtLogin = launchAtLogin
+        self.menuBarDetail = menuBarDetail
+        self.limitAlerts = limitAlerts
         self.railPosition = railPosition
         self.pinnedTrackerID = pinnedTrackerID
     }
@@ -233,6 +241,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         autoHide = (try? c.decode(Bool.self, forKey: .autoHide)) ?? d.autoHide
         hotKeyEnabled = (try? c.decode(Bool.self, forKey: .hotKeyEnabled)) ?? d.hotKeyEnabled
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
+        menuBarDetail = (try? c.decode(Bool.self, forKey: .menuBarDetail)) ?? d.menuBarDetail
+        limitAlerts = (try? c.decode(Bool.self, forKey: .limitAlerts)) ?? d.limitAlerts
         railPosition = (try? c.decode(Double.self, forKey: .railPosition)) ?? d.railPosition
         pinnedTrackerID = try? c.decodeIfPresent(String.self, forKey: .pinnedTrackerID)
     }
@@ -280,6 +290,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         copy.autoHide = true
         copy.hotKeyEnabled = true
         copy.launchAtLogin = false
+        copy.menuBarDetail = true
+        copy.limitAlerts = true
         copy.railPosition = 0.5
         copy.pinnedTrackerID = nil
         return copy
