@@ -23,6 +23,8 @@ echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
   pkill -x Tokenrail 2>/dev/null || true
+  # Opening the new copy while the old one is still quitting fails (error -600).
+  for _ in {1..50}; do pgrep -x Tokenrail >/dev/null || break; sleep 0.1; done
   rm -rf /Applications/Tokenrail.app
   cp -R "$APP" /Applications/
   open /Applications/Tokenrail.app
