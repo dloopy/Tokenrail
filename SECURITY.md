@@ -75,7 +75,7 @@ design goal is that neither can leak, whether through the app, its files, or its
 ## Releases
 
 - Release zips are built by GitHub Actions from a tagged commit, with actions pinned to exact commits, and
-  carry a build attestation: `gh attestation verify Tokenrail-*.zip --repo dloopy/Mac-widget`.
+  carry a build attestation: `gh attestation verify Tokenrail-*.zip --owner dloopy`.
 - They're ad-hoc signed and **not notarized**, so Apple hasn't scanned them and macOS warns on first launch.
   The signature shows the app is intact, not who made it. The attestation shows where it came from.
 

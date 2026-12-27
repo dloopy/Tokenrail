@@ -90,7 +90,7 @@ Requires an Apple Silicon Mac with macOS 14 or later.
 
 ### Download
 
-1. Get `Tokenrail-<version>.zip` from [Releases](https://github.com/dloopy/Mac-widget/releases), unzip it and
+1. Get `Tokenrail-<version>.zip` from [Releases](https://github.com/dloopy/Tokenrail/releases), unzip it and
    drag **Tokenrail** to Applications.
 2. Open it. macOS will say it can't verify the app, because it isn't notarized by Apple (that needs a paid
    developer account). Click **Done**.
@@ -101,7 +101,7 @@ To check first that GitHub built your download from this source code, use the
 [GitHub CLI](https://cli.github.com):
 
 ```bash
-gh attestation verify Tokenrail-*.zip --repo dloopy/Mac-widget
+gh attestation verify Tokenrail-*.zip --owner dloopy
 ```
 
 If you'd rather not bypass the warning, build it yourself.

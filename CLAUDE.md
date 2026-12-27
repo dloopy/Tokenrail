@@ -1,4 +1,4 @@
-# Tokenrail (Mac-widget): Claude Code memory
+# Tokenrail: Claude Code memory (the folder is still called Mac-widget)
 
 Edge-docked macOS rail showing AI token spend per model as budget rings. See README.md.
 
