@@ -3,27 +3,25 @@ import Foundation
 /// Routes each tracker to its configured connector: local logs, admin APIs,
 /// or manual entries as a fallback.
 public struct LiveUsageSource: UsageSource {
+    /// Billed usage for whole UTC days.
     public typealias BilledFetcher = @Sendable (LiveConnector, String, DateInterval) async throws -> BilledUsage
-
     public typealias QuotaFetcher = @Sendable () async throws -> [QuotaUsage]
-    public typealias LimitsLoader = @Sendable () -> PlanLimits?
 
     let store: LogUsageStore
     let secrets: any SecretStore
     let fetchBilled: BilledFetcher
     let fetchQuotas: QuotaFetcher
-    let claudeLimits: LimitsLoader
+    let limits: LimitSources
 
     public init(
         store: LogUsageStore, secrets: any SecretStore,
-        antigravity: AntigravityClient? = nil,
         fetchBilled: BilledFetcher? = nil, fetchQuotas: QuotaFetcher? = nil,
-        claudeLimits: LimitsLoader? = nil
+        limits: LimitSources = .live
     ) {
-        self.claudeLimits = claudeLimits ?? { ClaudeStatusLine.load() }
+        self.limits = limits
         self.store = store
         self.secrets = secrets
-        let antigravity = antigravity ?? AntigravityClient()
+        let antigravity = AntigravityClient()
         self.fetchQuotas = fetchQuotas ?? { try await antigravity.fetchQuotas() }
         self.fetchBilled = fetchBilled ?? { connector, key, interval in
             switch connector {
@@ -64,17 +62,17 @@ public struct LiveUsageSource: UsageSource {
         case .claudeCodeLogs, .codexLogs:
             let kind: LogKind = tracker.connector == .claudeCodeLogs ? .claudeCode : .codex
             guard await store.rootExists(kind) else { return .failure(.logsMissing(kind.defaultRoot)) }
+            var quotas: [QuotaUsage] = []
+            if let limits = limits.limits(for: kind, logged: await store.planLimits(kind: kind), now: now) {
+                quotas = limits.quotas(now: now, lastActivity: await store.lastActivity(kind: kind, now: now))
+            }
+            guard await store.hasIndex else { return .loading(progress: nil, quotas: quotas) }
             let buckets = await store.buckets(kind: kind, in: interval)
-            var sample = Self.aggregate(buckets, tracker: tracker, period: period, interval: interval, starts: starts)
+            var sample = Self.aggregate(buckets, tracker: tracker, period: period, starts: starts)
             let today = calendar.startOfDay(for: now)
             let history = DateInterval(start: calendar.date(byAdding: .day, value: -30, to: today) ?? today, end: today.addingTimeInterval(-1))
             sample.typicalDailyUSD = Self.typicalDay(await store.buckets(kind: kind, in: history), tracker: tracker, calendar: calendar)
-            // Codex logs its limits; Claude Code's come from the status line tap.
-            let limits = kind == .codex ? await store.planLimits(kind: kind) : claudeLimits()
-            if let limits, limits.isFresh(now: now) {
-                sample.quotas = limits.quotas(now: now)
-                sample.sourceLabel = "Local logs · API prices"
-            }
+            sample.quotas = quotas
             return .sample(sample)
 
         case .antigravity:
@@ -91,11 +89,15 @@ public struct LiveUsageSource: UsageSource {
             }
 
         case .anthropicAPI, .openAIAPI:
-            guard let secret = tracker.connector.secret,
-                  let key = (try? secrets.read(secret)) ?? nil, !key.isEmpty
-            else { return .failure(.missingKey) }
             do {
-                let billed = try await fetchBilled(tracker.connector, key, interval)
+                guard let secret = tracker.connector.secret else { throw UsageError.noConnector }
+                let stored: String?
+                do { stored = try secrets.read(secret) } catch { throw UsageError.keychainRefused }
+                guard let key = stored, !key.isEmpty else { throw UsageError.missingKey }
+                let days = UTCDays.matching(localDaysFrom: interval.start, through: now, calendar: calendar)
+                // Early in the day east of Greenwich, the matching UTC day
+                // may not have begun: nothing to ask for.
+                let billed = days.start > now ? BilledUsage() : try await fetchBilled(tracker.connector, key, days)
                 return .sample(Self.sample(from: billed, period: period, starts: starts))
             } catch let error as UsageError {
                 return .failure(error)
@@ -111,7 +113,7 @@ public struct LiveUsageSource: UsageSource {
         let fallback = tracker.rates.sanitized()
         var byDay: [Date: Double] = [:]
         for bucket in buckets {
-            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(bucket.hour) * 3_600))
+            let day = calendar.startOfDay(for: bucket.start)
             byDay[day, default: 0] += (PriceBook.rates(forModel: bucket.model) ?? fallback).cost(of: bucket.tokens)
         }
         let active = byDay.values.filter { $0 > 0.005 }
@@ -121,7 +123,7 @@ public struct LiveUsageSource: UsageSource {
 
     /// Prices log buckets: published model rates first, tracker rates otherwise.
     static func aggregate(
-        _ buckets: [UsageBucket], tracker: Tracker, period: UsagePeriod, interval: DateInterval, starts: [Date]
+        _ buckets: [UsageBucket], tracker: Tracker, period: UsagePeriod, starts: [Date]
     ) -> UsageSample {
         var tokens = TokenCounts.zero
         var cost = 0.0
@@ -131,8 +133,6 @@ public struct LiveUsageSource: UsageSource {
         let fallback = tracker.rates.sanitized()
 
         for bucket in buckets {
-            // `buckets(kind:in:)` already limits to hours overlapping the period.
-            let hourStart = Date(timeIntervalSince1970: Double(bucket.hour) * 3_600)
             let rates = PriceBook.rates(forModel: bucket.model) ?? fallback
             let bucketCost = rates.cost(of: bucket.tokens)
             tokens += bucket.tokens
@@ -140,7 +140,7 @@ public struct LiveUsageSource: UsageSource {
             byProject[bucket.project ?? "Unknown", default: 0] += bucketCost
             byModel[bucket.model, default: ModelUsage(model: bucket.model, costUSD: 0)].costUSD += bucketCost
             byModel[bucket.model]?.tokens += bucket.tokens
-            if let index = period.bucketIndex(for: hourStart, starts: starts) { series[index] += bucketCost }
+            if let index = period.bucketIndex(for: bucket.start, starts: starts) { series[index] += bucketCost }
         }
         return UsageSample(
             tokens: tokens,
@@ -158,7 +158,7 @@ public struct LiveUsageSource: UsageSource {
         if period != .today {
             series = Array(repeating: 0, count: starts.count)
             for (day, usd) in billed.costByDay {
-                // API days are UTC; nudge to midday so they land on the local day.
+                // API days are UTC; their midday falls on the local day they match.
                 if let index = period.bucketIndex(for: day.addingTimeInterval(43_200), starts: starts) { series[index] += usd }
             }
         }

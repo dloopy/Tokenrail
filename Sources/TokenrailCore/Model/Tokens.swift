@@ -18,11 +18,33 @@ public struct TokenCounts: Codable, Hashable, Sendable {
         cacheWrite1h: Int64 = 0,
         cacheRead: Int64 = 0
     ) {
-        self.input = max(0, input)
-        self.output = max(0, output)
-        self.cacheWrite5m = max(0, cacheWrite5m)
-        self.cacheWrite1h = max(0, cacheWrite1h)
-        self.cacheRead = max(0, cacheRead)
+        func bounded(_ count: Int64) -> Int64 { min(max(count, 0), Self.limit) }
+        self.input = bounded(input)
+        self.output = bounded(output)
+        self.cacheWrite5m = bounded(cacheWrite5m)
+        self.cacheWrite1h = bounded(cacheWrite1h)
+        self.cacheRead = bounded(cacheRead)
+    }
+
+    /// Far beyond real use, and small enough that adding counts can't
+    /// overflow, whatever a damaged log or settings file says.
+    static let limit: Int64 = 1_000_000_000_000_000
+
+    /// Decoding goes through `init` too, so the limit always holds.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            input: try c.decode(Int64.self, forKey: .input),
+            output: try c.decode(Int64.self, forKey: .output),
+            cacheWrite5m: try c.decode(Int64.self, forKey: .cacheWrite5m),
+            cacheWrite1h: try c.decode(Int64.self, forKey: .cacheWrite1h),
+            cacheRead: try c.decode(Int64.self, forKey: .cacheRead)
+        )
+    }
+
+    /// Nearest whole count within bounds.
+    static func whole(_ value: Double) -> Int64 {
+        value.isNaN ? 0 : Int64(min(max(value, 0), Double(limit)).rounded())
     }
 
     public static let zero = TokenCounts()
@@ -32,11 +54,11 @@ public struct TokenCounts: Codable, Hashable, Sendable {
 
     public static func + (lhs: TokenCounts, rhs: TokenCounts) -> TokenCounts {
         TokenCounts(
-            input: lhs.input &+ rhs.input,
-            output: lhs.output &+ rhs.output,
-            cacheWrite5m: lhs.cacheWrite5m &+ rhs.cacheWrite5m,
-            cacheWrite1h: lhs.cacheWrite1h &+ rhs.cacheWrite1h,
-            cacheRead: lhs.cacheRead &+ rhs.cacheRead
+            input: lhs.input + rhs.input,
+            output: lhs.output + rhs.output,
+            cacheWrite5m: lhs.cacheWrite5m + rhs.cacheWrite5m,
+            cacheWrite1h: lhs.cacheWrite1h + rhs.cacheWrite1h,
+            cacheRead: lhs.cacheRead + rhs.cacheRead
         )
     }
 
@@ -45,7 +67,7 @@ public struct TokenCounts: Codable, Hashable, Sendable {
     /// Multiplies every bucket, rounding to whole tokens.
     public func scaled(by factor: Double) -> TokenCounts {
         guard factor.isFinite, factor > 0 else { return .zero }
-        func s(_ v: Int64) -> Int64 { Int64((Double(v) * factor).rounded()) }
+        func s(_ v: Int64) -> Int64 { Self.whole(Double(v) * factor) }
         return TokenCounts(
             input: s(input), output: s(output),
             cacheWrite5m: s(cacheWrite5m), cacheWrite1h: s(cacheWrite1h),

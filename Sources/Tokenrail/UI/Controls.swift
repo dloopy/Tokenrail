@@ -1,4 +1,5 @@
 import SwiftUI
+import TokenrailCore
 
 /// Segmented control with a sliding, springy selection pill.
 struct PillPicker<Value: Hashable>: View {
@@ -43,7 +44,7 @@ struct PillPicker<Value: Hashable>: View {
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.055)))
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(Theme.fade, value: hovered)
     }
 }
 
@@ -52,7 +53,7 @@ struct PillToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {
             Haptics.tick()
-            withAnimation(Theme.snappy) { configuration.isOn.toggle() }
+            withAnimation(Theme.animation(Theme.snappy)) { configuration.isOn.toggle() }
         } label: {
             HStack {
                 configuration.label
@@ -129,6 +130,21 @@ struct NumberField: View {
     @Binding var value: Double
     var suffix: String = ""
     var fractionDigits: Int = 2
+    /// What's being typed. `nil` shows the value.
+    @State private var typed: String?
+    @FocusState private var isFocused: Bool
+
+    /// The value follows every keystroke that makes a number, so "Save
+    /// changes" never misses the field you're still in.
+    private var text: Binding<String> {
+        Binding {
+            typed ?? Format.editable(value, fractionDigits: fractionDigits)
+        } set: { new in
+            guard isFocused else { return }
+            typed = new
+            if let number = Format.number(from: new, wholeOnly: fractionDigits == 0) { value = number }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -136,7 +152,9 @@ struct NumberField: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(Theme.tertiaryText)
             HStack(spacing: 4) {
-                TextField(title, value: $value, format: .number.precision(.fractionLength(0...fractionDigits)))
+                TextField(title, text: text)
+                    .focused($isFocused)
+                    .onChange(of: isFocused) { typed = nil }
                     .textFieldStyle(.plain)
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
@@ -174,6 +192,7 @@ struct SaveButton: View {
     let state: SaveState
     let isEnabled: Bool
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -197,13 +216,14 @@ struct SaveButton: View {
         .buttonStyle(PressScaleStyle(scale: 0.97))
         .disabled(!isEnabled)
         .keyboardShortcut(.defaultAction)
-        .animation(Theme.snappy, value: state)
-        .animation(.easeOut(duration: 0.2), value: isEnabled)
+        .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: state)
+        .animation(Theme.fade, value: isEnabled)
     }
 }
 
 struct CloseButton: View {
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
@@ -213,11 +233,11 @@ struct CloseButton: View {
                 .foregroundStyle(.white.opacity(hovering ? 1 : 0.75))
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(Color.white.opacity(hovering ? 0.14 : 0.08)))
-                .rotationEffect(.degrees(hovering ? 90 : 0))
+                .rotationEffect(.degrees(hovering && !reduceMotion ? 90 : 0))
         }
         .buttonStyle(PressScaleStyle(scale: 0.88))
         .onHover { hovering = $0 }
-        .animation(Theme.snappy, value: hovering)
+        .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: hovering)
         .keyboardShortcut(.cancelAction)
         .accessibilityLabel("Close settings")
     }

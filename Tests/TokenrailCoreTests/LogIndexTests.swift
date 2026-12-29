@@ -188,13 +188,141 @@ struct LogIndexTests {
         await store.refresh(now: now)
         var prefs = Preferences()
         prefs.dataMode = .live
-        let source = LiveUsageSource(store: store, secrets: EphemeralSecretStore())
+        let source = LiveUsageSource(store: store, secrets: EphemeralSecretStore(), limits: .none)
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
         let outcomes = await source.outcomes(for: [prefs.trackers[1]], period: .today, settings: prefs, now: now, calendar: utc)
         guard case .sample(let sample) = outcomes["anthropic"] else { Issue.record("expected sample"); return }
         #expect(abs(sample.costUSD - 4.0) < 1e-9) // Opus 5.5 input: $4 / 1M
-        #expect(sample.topModel == "claude-opus-5-5")
+        #expect(sample.models.first?.model == "claude-opus-5-5")
         #expect(sample.series.reduce(0, +) > 3.99)
+    }
+
+    // MARK: Files that move, change or break
+
+    func output(_ store: LogUsageStore, _ kind: LogKind) async -> Int64 {
+        await store.buckets(kind: kind, in: day).reduce(0) { $0 + $1.tokens.output }
+    }
+
+    @Test func compressingACodexLogDoesntCountItTwice() async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        let compressed = try #require(Bundle.module.url(forResource: "codex-rollout.jsonl", withExtension: "zst", subdirectory: "Fixtures"))
+        let plain = fx.codex.appending(path: "2026/12/16/rollout-a.jsonl")
+        try Data(contentsOf: compressed).withUnsafeBytes { try Zstd.decompress($0) }.write(to: plain)
+        let store = fx.store()
+        await store.refresh(now: now)
+        #expect(await output(store, .codex) == 200)
+        try FileManager.default.removeItem(at: plain)
+        try FileManager.default.copyItem(at: compressed, to: plain.appendingPathExtension("zst"))
+        await store.refresh(now: now)
+        #expect(await output(store, .codex) == 200)
+    }
+
+    @Test func replacedAndTruncatedLogsAreReadAgainWithoutDoubleCounting() async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        let file = fx.codex.appending(path: "2026/12/16/rollout-a.jsonl")
+        func lines(_ count: Int) -> [String] {
+            [LogFixture.codexContext("gpt-6.2-sol", at: "2026-12-16T09:00:00Z")]
+                + (1...count).map { LogFixture.codexTokens(total: 300 * $0, input: 200, cached: 50, output: 100, at: "2026-12-16T09:00:0\($0)Z") }
+        }
+        try fx.append(lines(2), to: file)
+        let store = fx.store()
+        await store.refresh(now: now)
+        try Data((lines(3).joined(separator: "\n") + "\n").utf8).write(to: file, options: .atomic) // new inode
+        await store.refresh(now: now)
+        #expect(await output(store, .codex) == 300)
+        try Data((lines(1).joined(separator: "\n") + "\n").utf8).write(to: file) // same inode, shorter
+        await store.refresh(now: now)
+        #expect(await output(store, .codex) == 300)
+    }
+
+    @Test func aStreamedMessageCountsItsFinalOutput() async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        try fx.append([2, 500, 3].map { LogFixture.claudeLine(id: "m", request: "r", at: "2026-12-16T10:00:00Z", output: $0) }, to: fx.claude.appending(path: "proj/s.jsonl"))
+        let store = fx.store()
+        await store.refresh(now: now)
+        #expect(await output(store, .claudeCode) == 500)
+    }
+
+    @Test func aDamagedCompressedLogIsTriedOnce() throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        try Data("not zstd at all".utf8).write(to: fx.codex.appending(path: "2026/12/16/rollout-a.jsonl.zst"))
+        var state = LogUsageStore.State()
+        LogUsageStore.Scanner.scan(roots: [.codex: fx.codex], since: 0, state: &state, progress: nil)
+        #expect(state.cursors.values.first?.sourceSize == 15)
+    }
+
+    @Test func aLinkedLogFolderIsFollowedButLinksInsideAreNot() async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        let file = fx.claude.appending(path: "proj/s.jsonl"), outside = fx.root.appending(path: "outside.jsonl")
+        try fx.append([LogFixture.claudeLine(id: "a", request: "r", at: "2026-12-16T10:00:00Z")], to: file)
+        try fx.append([LogFixture.claudeLine(id: "b", request: "r", at: "2026-12-16T10:00:00Z")], to: outside)
+        try FileManager.default.createSymbolicLink(at: fx.claude.appending(path: "proj/link.jsonl"), withDestinationURL: outside)
+        let link = fx.root.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fx.claude)
+        let store = LogUsageStore(roots: [.claudeCode: link], indexURL: nil)
+        await store.refresh(now: now)
+        #expect(await store.rootExists(.claudeCode))
+        #expect(await output(store, .claudeCode) == 100)
+    }
+
+    // MARK: Launching
+
+    @Test func theSavedIndexIsReadyBeforeAnyScan() async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        let index = fx.root.appending(path: "index.plist")
+        try fx.append([LogFixture.claudeLine(id: "a", request: "r", at: "2026-12-16T10:00:00Z")], to: fx.claude.appending(path: "proj/s.jsonl"))
+        let first = fx.store(index: index)
+        await first.load()
+        #expect(await !first.hasIndex)
+        await first.refresh(now: now)
+        #expect(await first.lastActivity(kind: .claudeCode, now: now) == ISOTimestamp.parse("2026-12-16T10:00:00Z"))
+        #expect(await first.lastActivity(kind: .codex, now: now) == nil)
+
+        let relaunched = fx.store(index: index)
+        await relaunched.load()
+        #expect(await relaunched.hasIndex)
+        #expect(await output(relaunched, .claudeCode) == 100)
+        #expect(await relaunched.lastActivity(kind: .claudeCode, now: now) == now) // not known until a scan
+
+        // An unchanged index isn't written again.
+        let written = try FileManager.default.attributesOfItem(atPath: index.path)[.systemFileNumber] as? NSNumber
+        await relaunched.refresh(now: now)
+        #expect(try FileManager.default.attributesOfItem(atPath: index.path)[.systemFileNumber] as? NSNumber == written)
+    }
+
+    @Test func emptyLogFoldersCountAsIndexed() async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        let store = fx.store()
+        await store.refresh(now: now)
+        #expect(await store.hasIndex)
+    }
+
+    /// Midnight in Kolkata and Kathmandu isn't on a UTC hour.
+    @Test(arguments: [("Asia/Kolkata", "2026-12-15T18:15:00Z", "2026-12-15T18:30:00Z"), ("Asia/Kathmandu", "2026-12-15T18:14:59Z", "2026-12-15T18:15:00Z")])
+    func daysSplitAtLocalMidnightInEveryZone(zone: String, before: String, after: String) async throws {
+        let fx = try LogFixture()
+        defer { fx.cleanup() }
+        try fx.append([
+            LogFixture.claudeLine(id: "a", request: "r", at: before, model: "claude-opus-5-5", input: 5_000_000, output: 0, read: 0, write5m: 0),
+            LogFixture.claudeLine(id: "b", request: "r", at: after, model: "claude-opus-5-5", input: 1_000_000, output: 0, read: 0, write5m: 0),
+        ], to: fx.claude.appending(path: "proj/s.jsonl"))
+        let store = fx.store()
+        await store.refresh(now: now)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        let prefs = Preferences(dataMode: .live)
+        let source = LiveUsageSource(store: store, secrets: EphemeralSecretStore(), limits: .none)
+        let outcomes = await source.outcomes(for: [prefs.trackers[1]], period: .today, settings: prefs, now: now, calendar: calendar)
+        guard case .sample(let sample) = outcomes["anthropic"] else { Issue.record("expected sample"); return }
+        #expect(abs(sample.costUSD - 4) < 1e-9)
+        #expect(sample.typicalDailyUSD.map { abs($0 - 20) < 1e-9 } == true)
     }
 }

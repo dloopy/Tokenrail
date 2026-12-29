@@ -112,30 +112,107 @@ struct AdminAPITests {
         return try Data(contentsOf: url)
     }
 
-    @Test func anthropicAmountsAreCents() throws {
-        var usage = BilledUsage()
-        try AnthropicAnalyticsClient.applyCostPage(fixture("anthropic-cost"), to: &usage)
-        #expect(abs(usage.costUSD - 245.505) < 1e-9)
-        #expect(usage.topModel == "claude-sonnet-5-5")
-        #expect(usage.costByDay.count == 2)
-        try AnthropicAnalyticsClient.applyUsagePage(fixture("anthropic-usage"), to: &usage)
-        #expect(usage.tokens == TokenCounts(input: 1000, output: 400, cacheWrite5m: 20, cacheWrite1h: 10, cacheRead: 3000))
-        #expect(AnthropicAnalyticsClient.nextPage(try fixture("anthropic-cost")) == nil)
+    /// Answers each endpoint with its pages, in order; `nil` fails.
+    func transport(_ pages: [String: [Data?]]) -> FakeTransport {
+        FakeTransport { request in
+            let list = pages[request.url!.lastPathComponent] ?? []
+            let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value
+            guard let data = list[page.flatMap { Int($0) } ?? 0] else { return (Data(), 500) }
+            return (data, 200)
+        }
     }
 
-    @Test func openAIAmountsAreDollarsAndCachedIsSubsetOfInput() throws {
-        var usage = BilledUsage()
-        try OpenAIUsageClient.applyCostPage(fixture("openai-costs"), to: &usage)
+    let days = DateInterval(start: ISOTimestamp.parse("2026-12-15T00:00:00Z")!, end: ISOTimestamp.parse("2026-12-17T00:00:00Z")!)
+
+    @Test func anthropicAmountsAreCents() async throws {
+        let client = AnthropicAnalyticsClient(apiKey: "k", transport: transport([
+            "cost": [try fixture("anthropic-cost")], "usage": [try fixture("anthropic-usage")],
+        ]))
+        let usage = try await client.fetch(days)
+        #expect(abs(usage.costUSD - 245.505) < 1e-9)
+        #expect(usage.costByModel.max { $0.value < $1.value }?.key == "claude-sonnet-5-5")
+        #expect(usage.costByDay.count == 2)
+        #expect(usage.tokens == TokenCounts(input: 1000, output: 400, cacheWrite5m: 20, cacheWrite1h: 10, cacheRead: 3000))
+    }
+
+    @Test func openAIAmountsAreDollarsAndCachedIsSubsetOfInput() async throws {
+        let client = OpenAIUsageClient(apiKey: "k", transport: transport([
+            "costs": [try fixture("openai-costs")], "completions": [try fixture("openai-usage")],
+        ]))
+        let usage = try await client.fetch(days)
         #expect(abs(usage.costUSD - 2.5) < 1e-9)
-        #expect(usage.topModel == "gpt-6.2-sol")
-        try OpenAIUsageClient.applyUsagePage(fixture("openai-usage"), to: &usage)
+        #expect(usage.costByModel.max { $0.value < $1.value }?.key == "gpt-6.2-sol")
         #expect(usage.tokens == TokenCounts(input: 1000, output: 700, cacheRead: 4000))
+    }
+
+    @Test func pagesAddUpAndPartialAnswersArentTotals() async throws {
+        func cost(next: Int?) -> Data {
+            let more = next.map { #""has_more":true,"next_page":"\#($0)""# } ?? #""has_more":false"#
+            return Data(#"{"data":[{"start_time":0,"results":[{"amount":{"value":1}}]}],\#(more)}"#.utf8)
+        }
+        let tokens = Data(#"{"data":[{"results":[{"input_tokens":5,"output_tokens":1}]}],"has_more":true,"next_page":"1"}"#.utf8)
+
+        let two = OpenAIUsageClient(apiKey: "k", transport: transport(["costs": [cost(next: 1), cost(next: nil)], "completions": [tokens, nil]]))
+        let usage = try await two.fetch(days)
+        #expect(usage.costUSD == 2)
+        #expect(!usage.hasTokens && usage.tokens == .zero) // its second page failed
+
+        let endless = OpenAIUsageClient(apiKey: "k", transport: transport(["costs": [cost(next: 0)]]))
+        await #expect(throws: UsageError.self) { try await endless.fetch(days) }
+    }
+
+    /// The APIs bill UTC days. Each local day must count exactly one.
+    @Test(arguments: [
+        ("Europe/Madrid", "2026-12-16T10:00:00Z", "2026-12-16"), ("Europe/Madrid", "2026-12-15T23:30:00Z", "2026-12-16"),
+        ("America/Los_Angeles", "2026-12-16T20:00:00Z", "2026-12-16"), ("America/Los_Angeles", "2026-12-17T04:00:00Z", "2026-12-16"),
+        ("Asia/Tokyo", "2026-12-16T10:00:00Z", "2026-12-16"), ("Asia/Kolkata", "2026-12-16T10:00:00Z", "2026-12-16"),
+        ("UTC", "2026-12-16T00:00:00Z", "2026-12-16"),
+    ])
+    func localDaysMatchOneUTCDayEach(zone: String, time: String, today: String) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        let now = ISOTimestamp.parse(time)! as Date
+        let day = ISOTimestamp.parse("\(today)T00:00:00Z")! as Date
+        for period in UsagePeriod.allCases {
+            let range = UTCDays.matching(localDaysFrom: period.interval(now: now, calendar: calendar).start, through: now, calendar: calendar)
+            #expect(range.duration == Double(period.dayCount) * 86_400)
+            #expect(range.end == day.addingTimeInterval(86_400))
+        }
+    }
+
+    @Test func aUTCDayThatHasNotBegunIsntRequested() async {
+        var prefs = Preferences()
+        prefs.trackers[0].connector = .openAIAPI
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let called = Counter()
+        let source = LiveUsageSource(
+            store: LogUsageStore(roots: [:], indexURL: nil), secrets: EphemeralSecretStore([.openAIAdmin: "k"]),
+            fetchBilled: { _, _, _ in called.increment(); return BilledUsage() }, limits: .none
+        )
+        let earlyMorning = ISOTimestamp.parse("2026-12-15T22:00:00Z")! as Date // 07:00 on the 16th
+        let outcomes = await source.outcomes(for: [prefs.trackers[0]], period: .today, settings: prefs, now: earlyMorning, calendar: tokyo)
+        guard case .sample(let sample) = outcomes["openai"] else { Issue.record("expected sample"); return }
+        #expect(sample.costUSD == 0 && called.value == 0)
+    }
+
+    @Test func aRefusedKeychainIsntAMissingKey() async {
+        struct Locked: SecretStore {
+            func hint(_ key: SecretKey) -> String? { "saved" }
+            func read(_ key: SecretKey) throws -> String? { throw CocoaError(.fileReadNoPermission) }
+            func write(_ value: String, for key: SecretKey) throws {}
+            func delete(_ key: SecretKey) throws {}
+        }
+        var prefs = Preferences()
+        prefs.trackers[0].connector = .openAIAPI
+        let source = LiveUsageSource(store: LogUsageStore(roots: [:], indexURL: nil), secrets: Locked(), limits: .none)
+        let outcomes = await source.outcomes(for: [prefs.trackers[0]], period: .today, settings: prefs, now: Date(), calendar: .current)
+        #expect(outcomes["openai"] == .failure(.keychainRefused))
     }
 
     @Test func anthropicRequestCarriesRequiredHeadersOnly() {
         let client = AnthropicAnalyticsClient(apiKey: "sk-ant-admin-test")
-        let range = (start: ISOTimestamp.parse("2026-12-16T00:00:00Z")!, end: ISOTimestamp.parse("2026-12-17T00:00:00Z")!)
-        let request = client.request(endpoint: "cost", range: range, page: nil)
+        let request = client.request(endpoint: "cost", range: days, page: nil)
         #expect(request.url?.host() == "api.anthropic.com")
         #expect(request.url?.scheme == "https")
         #expect(request.value(forHTTPHeaderField: "x-api-key") == "sk-ant-admin-test")
@@ -175,18 +252,4 @@ final class Counter: @unchecked Sendable {
     private var count = 0
     func increment() { lock.withLock { count += 1 } }
     var value: Int { lock.withLock { count } }
-}
-
-@Suite("Fingerprint")
-struct FingerprintTests {
-    @Test func presentationChangesKeepTheFingerprint() {
-        var a = Preferences()
-        var b = a
-        b.pinnedTrackerID = "openai"
-        b.railPosition = 0.2
-        b.ringDisplay = .tokens
-        #expect(a.dataFingerprint == b.dataFingerprint)
-        a.period = .last7Days
-        #expect(a.dataFingerprint != b.dataFingerprint)
-    }
 }

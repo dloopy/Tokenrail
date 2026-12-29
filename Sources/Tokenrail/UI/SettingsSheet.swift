@@ -13,7 +13,7 @@ struct SettingsSheet: View {
             header
                 .padding(.horizontal, 24)
                 .padding(.top, 22)
-                .padding(.bottom, 14)
+                .padding(.bottom, 4)
 
             SnapshotSafeScroll {
                 Group {
@@ -23,7 +23,8 @@ struct SettingsSheet: View {
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.bottom, 8)
+                .padding(.top, 14) // clear of the fade below
+                .padding(.bottom, 20)
                 .id(model.settingsTab)
                 .transition(.opacity.combined(with: .offset(y: 6)))
             }
@@ -83,6 +84,7 @@ struct SettingsSheet: View {
 
 private struct SidebarTab: View {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let symbol = model.draft.currency.code.symbol
@@ -114,7 +116,7 @@ private struct SidebarTab: View {
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
-                .animation(.easeOut(duration: 0.2), value: model.draft.dataMode)
+                .animation(Theme.fade, value: model.draft.dataMode)
 
             if model.draft.dataMode == .live {
                 LiveSourcesSection(model: model)
@@ -124,7 +126,7 @@ private struct SidebarTab: View {
             group("Behavior") {
                 VStack(spacing: 12) {
                     Toggle(isOn: $model.draft.autoHide) { rowLabel("Tuck into the edge", "Reveal by touching the right edge") }
-                    Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", "Show or hide from anywhere") }
+                    Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", model.isHotKeyTaken ? "Another app already uses it" : "Show or hide from anywhere") }
                     if model.draft.dataMode == .live {
                         Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Usage in the menu bar", "The limit most likely to stop you, or your spend") }
                         Toggle(isOn: $model.draft.limitAlerts) { rowLabel("Limit alerts", "When a limit will run out early, and when it resets") }
@@ -134,7 +136,7 @@ private struct SidebarTab: View {
                 .toggleStyle(PillToggleStyle())
             }
         }
-        .animation(Theme.morph, value: model.draft.dataMode)
+        .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion), value: model.draft.dataMode)
     }
 
     private var explanation: String {
@@ -170,6 +172,7 @@ private struct SidebarTab: View {
 /// immediately (it edits Claude Code's settings, not Tokenrail's).
 private struct ClaudeLimitsRow: View {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -179,7 +182,7 @@ private struct ClaudeLimitsRow: View {
                     .foregroundStyle(Theme.primaryText)
                 Text(detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(model.claudeTapError == nil ? Theme.tertiaryText : Color.orange.opacity(0.9))
+                    .foregroundStyle(model.claudeTapError == nil ? Theme.tertiaryText : Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -196,7 +199,7 @@ private struct ClaudeLimitsRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
-        .animation(Theme.snappy, value: model.claudeTapInstalled)
+        .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: model.claudeTapInstalled)
     }
 
     private var detail: String {
@@ -204,13 +207,14 @@ private struct ClaudeLimitsRow: View {
         guard model.claudeTapInstalled else {
             return "Reads your 5-hour and weekly limits from Claude Code's status line. Your status line keeps working."
         }
-        guard let seen = model.claudeLimitsSeenAt else { return "Connected. Limits appear after Claude's next reply." }
-        return "Connected · updated \(seen.formatted(.relative(presentation: .named)))"
+        guard let seen = model.claudeLimitsSeenAt else { return "Connected. Limits appear after Claude's next reply in a terminal." }
+        return "Connected · limits read \(Format.age(of: seen))"
     }
 }
 
 private struct LiveSourcesSection: View {
     @Bindable var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -218,9 +222,8 @@ private struct LiveSourcesSection: View {
             VStack(spacing: 8) {
                 ForEach($model.draft.trackers) { $tracker in
                     HStack(spacing: 10) {
-                        ProviderGlyph(provider: tracker.provider)
+                        ProviderGlyph(provider: tracker.provider, tint: tracker.accent.tip)
                             .frame(width: 15, height: 15)
-                            .foregroundStyle(tracker.accent.tip)
                         Text(tracker.provider.displayName)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.primaryText)
@@ -262,7 +265,7 @@ private struct LiveSourcesSection: View {
                 }
             }
         }
-        .animation(Theme.morph, value: neededKeys)
+        .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion), value: neededKeys)
     }
 
     private var neededKeys: [SecretKey] {
@@ -290,10 +293,10 @@ private struct KeyRow: View {
                         .font(.system(size: 12, weight: .medium)).monospacedDigit()
                         .foregroundStyle(Theme.primaryText)
                     Spacer()
-                    Button("Remove") { model.removeKey(key) }
+                    Button("Remove") { error = model.removeKey(key) }
                         .buttonStyle(.plain)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.orange.opacity(0.9))
+                        .foregroundStyle(Theme.warning)
                 } else {
                     SecureField("\(key.expectedPrefix)…", text: $entry)
                         .textFieldStyle(.plain)
@@ -311,14 +314,14 @@ private struct KeyRow: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
 
             if let error {
-                Text(error).font(.system(size: 11)).foregroundStyle(Color.orange.opacity(0.9))
+                Text(error).font(.system(size: 11)).foregroundStyle(Theme.warning)
             }
         }
     }
 
     private func store() {
         error = model.storeKey(entry, for: key)
-        entry = "" // never keep the raw key in view state
+        if error == nil { entry = "" } // never keep a stored key in view state
     }
 }
 
@@ -330,7 +333,7 @@ private struct CostsTab: View {
     @State private var showRates = false
 
     var body: some View {
-        let code = model.settings.currency.code
+        let code = model.shown.currency.code
         let readings = model.readings
         let totals = ReadingBuilder.totals(readings)
 
@@ -345,14 +348,12 @@ private struct CostsTab: View {
                 ForEach(readings) { reading in
                     GridRow {
                         HStack(spacing: 8) {
-                            ProviderGlyph(provider: reading.provider)
+                            ProviderGlyph(provider: reading.provider, tint: reading.accent.tip)
                                 .frame(width: 14, height: 14)
-                                .foregroundStyle(reading.accent.tip)
-                                .colorMultiply(reading.accent.tip)
                             Text(reading.title).lineLimit(1)
                         }
-                        cell(reading.state == .ready ? Format.percent(reading.fraction) : "—")
-                        if reading.hasCost {
+                        cell(used(reading))
+                        if reading.hasCost, reading.state == .ready {
                             cell(Format.money(reading.spent, currency: code))
                             cell(Format.money(reading.left, currency: code))
                         } else {
@@ -365,7 +366,7 @@ private struct CostsTab: View {
 
                     // Plan limits (used, time to reset), then each model's spend.
                     ForEach(reading.quotas) { quota in
-                        subRow(quota.name, used: Format.percent(quota.used), spent: "",
+                        subRow(quota.name, used: quota.percentText, spent: "",
                                left: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "")
                     }
                     ForEach(reading.models.prefix(6)) { line in
@@ -383,8 +384,14 @@ private struct CostsTab: View {
                 .foregroundStyle(Theme.primaryText)
             }
 
-            let projects = ReadingBuilder.projects(readings)
-            if !projects.isEmpty { ProjectTable(projects: projects, period: model.settings.period, currency: code) }
+            let projects = ReadingBuilder.projects(readings, limit: 8)
+            if !projects.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionLabel(text: "Where it went · \(model.shown.period.title)")
+                    ForEach(projects) { ProjectRow(project: $0, currency: code, size: 12.5) }
+                }
+                .foregroundStyle(Theme.primaryText)
+            }
 
             Text(note)
                 .font(.system(size: 11.5))
@@ -398,11 +405,16 @@ private struct CostsTab: View {
         }
     }
 
+    private func used(_ reading: TrackerReading) -> String {
+        guard reading.state == .ready else { return "—" }
+        return reading.isQuota ? reading.bindingQuota?.percentText ?? "—" : Format.percent(reading.fraction)
+    }
+
     private var note: String {
-        switch model.settings.dataMode {
-        case .demo: "Demo estimates use \(Format.multiplier(model.settings.demoRateMultiplier)) example rates by default."
+        switch model.shown.dataMode {
+        case .demo: "Demo estimates use \(Format.multiplier(model.shown.demoRateMultiplier)) example rates by default."
         case .manual: "Manual estimates: your daily token mix × each model's rates."
-        case .live: "Used is what each ring shows: the tightest plan limit when the tool reports one (Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it's what the work would have cost, not what you paid."
+        case .live: "Used is what each ring shows: the tightest plan limit when the tool reports one (Claude Code, Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it's what the work would have cost, not what you paid."
         }
     }
 
@@ -430,13 +442,15 @@ private struct CostsTab: View {
     private func usageDetail(_ readings: [TrackerReading]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(readings) { reading in
-                let tracker = model.settings.trackers.first { $0.id == reading.id }
+                let tracker = model.shown.trackers.first { $0.id == reading.id }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(reading.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.primaryText)
                     detailLine("Tokens", reading.hasTokenCounts
                         ? "\(Format.tokens(reading.tokens.input)) in · \(Format.tokens(reading.tokens.output)) out · \(Format.tokens(reading.tokens.cacheRead)) cached · \(Format.tokens(reading.tokens.cacheWrite5m + reading.tokens.cacheWrite1h)) cache writes"
                         : "Not reported by this source")
-                    if let rates = tracker?.rates {
+                    if model.shown.dataMode == .live, tracker?.connector.readsLogs == true {
+                        detailLine("Rates", "Published price of each model")
+                    } else if let rates = tracker?.rates {
                         detailLine("Rates / 1M", "\(Format.unitPrice(rates.input)) in · \(Format.unitPrice(rates.output)) out · \(Format.unitPrice(rates.cacheRead)) cached")
                     }
                     detailLine("Source", reading.sourceLabel)
@@ -451,39 +465,6 @@ private struct CostsTab: View {
             Text(value).foregroundStyle(Theme.secondaryText).monospacedDigit()
         }
         .font(.system(size: 11))
-    }
-}
-
-/// Spend per project folder, from local logs.
-private struct ProjectTable: View {
-    let projects: [ProjectLine]
-    let period: UsagePeriod
-    let currency: CurrencyCode
-    private static let limit = 8
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "Where it went · \(period.title)")
-            ForEach(projects.prefix(Self.limit)) { row($0.name, spent: $0.spent, share: $0.share) }
-            let rest = projects.dropFirst(Self.limit)
-            if !rest.isEmpty {
-                row("\(rest.count) more", spent: rest.reduce(0) { $0 + $1.spent }, share: rest.reduce(0) { $0 + $1.share })
-                    .opacity(0.6)
-            }
-        }
-    }
-
-    private func row(_ name: String, spent: Double, share: Double) -> some View {
-        HStack(spacing: 10) {
-            Text(name).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            Text(Format.money(spent, currency: currency)).foregroundStyle(Theme.secondaryText)
-            Text(Format.percent(share)).frame(width: 38, alignment: .trailing)
-        }
-        .font(.system(size: 12.5, weight: .medium))
-        .monospacedDigit()
-        .foregroundStyle(Theme.primaryText)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -551,15 +532,16 @@ private struct RateEditor: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 SectionLabel(text: "Currency")
-                PillPicker(options: CurrencyCode.allCases, selection: $model.draft.currency.code) { "\($0.symbol) \($0.rawValue)" }
+                PillPicker(options: CurrencyCode.allCases, selection: Binding { model.draft.currency.code } set: { model.setDraftCurrency($0) }) { "\($0.symbol) \($0.rawValue)" }
                 HStack(spacing: 8) {
                     if model.draft.currency.code != .usd {
                         NumberField(title: "\(model.draft.currency.code.rawValue) per USD", value: $model.draft.currency.perUSD, fractionDigits: 4)
+                            .id(model.draft.currency.code) // drops a rate half typed for the previous one
                     }
                     NumberField(title: "Demo rate multiplier", value: $model.draft.demoRateMultiplier, suffix: "×", fractionDigits: 1)
                 }
             }
-            Text("Models with published prices (Claude in local logs) use those; these rates cover everything else.")
+            Text("Models with published prices (Claude and OpenAI in local logs) use those; these rates cover everything else.")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.tertiaryText)
                 .fixedSize(horizontal: false, vertical: true)

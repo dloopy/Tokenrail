@@ -8,9 +8,8 @@ import TokenrailCore
 /// and the period chip in the header switches between today, 7 and 30 days.
 struct DetailCard: View {
     let reading: TrackerReading
-    let currency: CurrencyCode
-    let period: UsagePeriod
-    let isLive: Bool
+    /// The settings the reading was made with.
+    let shown: Preferences
     let isPinned: Bool
     let onPin: () -> Void
     let onCyclePeriod: () -> Void
@@ -24,7 +23,6 @@ struct DetailCard: View {
         var fill: Double
         /// Quiet suffix after the name, e.g. "↻ 3d 4h".
         var detail: String?
-        var isQuota = false
         var isPlaceholder = false
     }
 
@@ -33,16 +31,19 @@ struct DetailCard: View {
     /// Rows under the headline, shared with `RailLayout` so the outline is
     /// exactly as tall as the content. Plan limits first (tightest wins the
     /// ring), then models by spend with the tail folded into "N other models".
-    static func lines(for reading: TrackerReading, currency: CurrencyCode, isLive: Bool) -> [Line] {
+    static func lines(for reading: TrackerReading, shown: Preferences) -> [Line] {
         guard reading.state == .ready else { return [] }
+        let currency = shown.currency.code
         let limit = RailLayout.maxCardRows
         var lines: [Line] = reading.quotas.prefix(3).map { quota in
             Line(
-                id: "quota:" + quota.name, name: quota.name, value: Format.percent(quota.used), fill: quota.used,
-                detail: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) }, isQuota: true
+                id: "quota:" + quota.name, name: quota.name, value: quota.percentText, fill: quota.isKnown ? quota.used : 0,
+                detail: quota.isKnown
+                    ? quota.resetsAt.map { "↻ " + Format.countdown(to: $0) }
+                    : quota.observedAt.map { "last read \(Format.age(of: $0))" }
             )
         }
-        guard reading.hasCost, isLive else { return lines }
+        guard reading.hasCost, shown.dataMode == .live else { return lines }
 
         let room = max(1, limit - lines.count)
         var models = reading.models
@@ -65,37 +66,35 @@ struct DetailCard: View {
     }
 
     /// What the ring's percentage means, in a few words.
-    static func context(for reading: TrackerReading, currency: CurrencyCode, period: UsagePeriod, isLive: Bool) -> String? {
-        guard isLive, reading.state == .ready else { return nil }
+    static func context(for reading: TrackerReading, shown: Preferences) -> String? {
+        guard shown.dataMode == .live, reading.state == .ready else { return nil }
         if reading.isQuota {
             // Where the limit is heading beats explaining the ring.
             if let quota = reading.quotas.mostUrgent(), let pace = quota.paceText(withReset: false) {
                 return reading.quotas.count > 1 ? "\(quota.shortName): \(pace.prefix(1).lowercased())\(pace.dropFirst())" : pace
+            }
+            // "44%+" needs explaining more than the ring does.
+            if let quota = reading.bindingQuota, quota.certainty == .atLeast, let seen = quota.observedAt {
+                return "At least this much, read \(Format.age(of: seen))"
             }
             return reading.quotas.count > 1 ? "Ring shows the tightest limit" : nil
         }
         guard reading.hasCost else { return nil }
         let share = Format.percent(reading.budgetFraction)
         switch reading.budgetBasis {
-        case .typicalDay: return "Ring: \(share) of a typical \(periodNoun(period))"
+        case .typicalDay: return "Ring: \(share) of a typical \(shown.period.noun)"
         case .fixed: return "Ring: \(share) of your budget"
         }
     }
 
     /// Card height for `reading`; `RailLayout` uses it for the outline.
-    static func height(for reading: TrackerReading, currency: CurrencyCode, period: UsagePeriod, isLive: Bool) -> CGFloat {
-        let rows = lines(for: reading, currency: currency, isLive: isLive).count
-        let context = Self.context(for: reading, currency: currency, period: period, isLive: isLive) == nil ? 0 : contextHeight
+    static func height(for reading: TrackerReading, shown: Preferences) -> CGFloat {
+        let rows = lines(for: reading, shown: shown).count
+        let context = Self.context(for: reading, shown: shown) == nil ? 0 : contextHeight
         return RailLayout.cardHeight(rows: rows) + context
     }
 
-    static func periodNoun(_ period: UsagePeriod) -> String {
-        switch period {
-        case .today: "day"
-        case .last7Days: "7 days"
-        case .last30Days: "30 days"
-        }
-    }
+    private var currency: CurrencyCode { shown.currency.code }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -104,9 +103,10 @@ struct DetailCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                PeriodChip(period: period, action: onCyclePeriod)
+                PeriodChip(period: shown.period, action: onCyclePeriod)
                 PinButton(isPinned: isPinned, action: onPin)
             }
 
@@ -116,16 +116,16 @@ struct DetailCard: View {
             case .ready:
                 HStack(alignment: .firstTextBaseline, spacing: 22) { metrics }
 
-                if let context = Self.context(for: reading, currency: currency, period: period, isLive: isLive) {
+                if let context = Self.context(for: reading, shown: shown) {
                     Text(context)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(reading.quotas.contains { $0.isAtRisk() } ? Color.orange.opacity(0.9) : Theme.tertiaryText)
+                        .foregroundStyle(reading.quotas.contains { $0.isAtRisk() } ? Theme.warning : Theme.tertiaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(height: Self.contextHeight, alignment: .bottomLeading)
                 }
 
-                let lines = Self.lines(for: reading, currency: currency, isLive: isLive)
+                let lines = Self.lines(for: reading, shown: shown)
                 if !lines.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
@@ -141,9 +141,11 @@ struct DetailCard: View {
                         .monospacedDigit()
                         .foregroundStyle(Theme.primaryText)
                         .contentTransition(.numericText())
-                    Text("First run reads your local history once")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.tertiaryText)
+                    if progress != nil {
+                        Text("First run reads your local history once")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.tertiaryText)
+                    }
                 }
             case .failed(let why):
                 VStack(alignment: .leading, spacing: 4) {
@@ -152,7 +154,7 @@ struct DetailCard: View {
                         .foregroundStyle(Theme.primaryText)
                     Text(why)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.orange.opacity(0.9))
+                        .foregroundStyle(Theme.warning)
                         .lineLimit(2)
                 }
             }
@@ -182,7 +184,7 @@ struct DetailCard: View {
     @ViewBuilder
     private var metrics: some View {
         if let quota = reading.bindingQuota {
-            Metric(value: Format.percent(quota.used), caption: Self.shortQuotaName(quota.name), number: quota.used)
+            Metric(value: quota.percentText, caption: Self.shortQuotaName(quota.name), number: quota.used)
             if reading.hasCost {
                 Metric(value: Format.money(reading.spent, currency: currency), caption: "At API prices", number: reading.spent)
             } else if let reset = quota.resetsAt {
@@ -192,7 +194,7 @@ struct DetailCard: View {
             Metric(value: Format.money(reading.spent, currency: currency), caption: "Spent", number: reading.spent)
             switch reading.budgetBasis {
             case .typicalDay:
-                Metric(value: Format.money(reading.budget, currency: currency), caption: "Typical \(Self.periodNoun(period))", number: reading.budget)
+                Metric(value: Format.money(reading.budget, currency: currency), caption: "Typical \(shown.period.noun)", number: reading.budget)
             case .fixed:
                 if reading.isOverBudget {
                     Metric(value: Format.money(reading.overBy, currency: currency), caption: "Over budget", number: reading.overBy, tint: reading.accent.tip)
@@ -219,7 +221,7 @@ private struct PeriodChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 3) {
-                Text(label)
+                Text(period.shortTitle)
                     .contentTransition(.interpolate)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 7, weight: .bold))
@@ -233,17 +235,9 @@ private struct PeriodChip: View {
         }
         .buttonStyle(PressScaleStyle(scale: 0.9))
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(Theme.fade, value: hovering)
         .help("Switch period")
         .accessibilityLabel("Period: \(period.title). Click to change")
-    }
-
-    private var label: String {
-        switch period {
-        case .today: "Today"
-        case .last7Days: "7 days"
-        case .last30Days: "30 days"
-        }
     }
 }
 
@@ -352,7 +346,7 @@ private struct PinButton: View {
         .buttonStyle(PressScaleStyle(scale: 0.85))
         .onHover { hovering = $0 }
         .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: isPinned)
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(Theme.fade, value: hovering)
         .help(isPinned ? "Unpin" : "Keep this card open")
         .accessibilityLabel(isPinned ? "Unpin card" : "Pin card")
     }
@@ -363,6 +357,7 @@ struct Sparkline: View {
     let values: [Double]
     let accent: Accent
     @State private var progress: CGFloat = SnapshotMode.isActive ? 1 : 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let peak = max(values.max() ?? 0, 0.000_001)
@@ -380,7 +375,9 @@ struct Sparkline: View {
             }
             .mask(Rectangle().scaleEffect(x: progress, y: 1, anchor: .leading))
         }
-        .onAppear { withAnimation(.easeOut(duration: 0.7).delay(0.15)) { progress = 1 } }
+        .onAppear {
+            withAnimation(Theme.animation(.easeOut(duration: 0.7).delay(0.15), reduceMotion: reduceMotion)) { progress = 1 }
+        }
         .accessibilityHidden(true)
     }
 

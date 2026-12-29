@@ -25,6 +25,7 @@ enum Diagnostics {
         prefs.dataMode = .live
         for period in UsagePeriod.allCases {
             let outcomes = await source.outcomes(for: prefs.trackers, period: period, settings: prefs, now: Date(), calendar: .current)
+            let readings = ReadingBuilder.build(settings: prefs, outcomes: outcomes)
             print("— \(period.title)")
             for tracker in prefs.trackers {
                 switch outcomes[tracker.id] {
@@ -38,24 +39,19 @@ enum Diagnostics {
                     if let typical = s.typicalDailyUSD {
                         print("    typical active day: $\(String(format: "%.2f", typical))")
                     }
-                    for model in s.models {
-                        print("    \(ModelNaming.displayName(for: model.model)): $\(String(format: "%.2f", model.costUSD))")
+                    for model in readings.first(where: { $0.id == tracker.id })?.models ?? [] {
+                        print("    \(model.name): \(Format.percent(model.share))")
                     }
                     for quota in s.quotas {
-                        let reset = quota.resetsAt.map { " · resets \($0.formatted(.relative(presentation: .named)))" } ?? ""
-                        print("    \(quota.label): \(Int((quota.usedFraction * 100).rounded()))% used\(reset)")
+                        print("    \(quota.name): \(quota.percentText) used · \(quota.statusText() ?? "no reset time")")
                     }
                 case .failure(let e): print("  \(tracker.name): \(e.message)")
                 default: print("  \(tracker.name): –")
                 }
             }
-            let readings = ReadingBuilder.build(settings: prefs, outcomes: outcomes)
-            for reading in readings {
-                for quota in reading.quotas { if let pace = quota.paceText() { print("  \(reading.title) \(quota.name): \(pace)") } }
-            }
             if let bar = MenuBarSummary.make(readings, currency: prefs.currency.code, period: period) { print("  menu bar: \(bar.text)") }
             print("  where it went (\(prefs.currency.code.rawValue)):")
-            for project in ReadingBuilder.projects(readings).prefix(12) {
+            for project in ReadingBuilder.projects(readings, limit: 12) {
                 print("    \(project.name): \(Format.money(project.spent, currency: prefs.currency.code)) · \(Format.percent(project.share))")
             }
         }

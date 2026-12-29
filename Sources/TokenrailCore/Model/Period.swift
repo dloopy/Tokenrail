@@ -24,6 +24,12 @@ public enum UsagePeriod: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// Where space is tight: "Today", "7 days".
+    public var shortTitle: String { self == .today ? "Today" : "\(dayCount) days" }
+
+    /// After "a typical": "day", "7 days".
+    public var noun: String { self == .today ? "day" : "\(dayCount) days" }
+
     /// From local midnight `dayCount - 1` days ago until `now`.
     public func interval(now: Date, calendar: Calendar = .current) -> DateInterval {
         let today = calendar.startOfDay(for: now)

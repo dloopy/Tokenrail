@@ -22,17 +22,25 @@ enum StatusLineCommand {
                 try StatusLineInstaller.apply(install: false, tapPath: tapPath)
                 print("Claude Code status line restored.")
             default:
-                print(StatusLineInstaller.isInstalled() ? "installed" : "not installed")
-                if let limits = ClaudeStatusLine.load() {
-                    for quota in limits.quotas(now: Date()) {
-                        print("  \(quota.label): \(Int((quota.usedFraction * 100).rounded()))%")
-                    }
+                print(StatusLineInstaller.isWorking() ? "installed" : "not installed")
+                // Claude may have been used since: this doesn't read the logs to find out.
+                for quota in ClaudeStatusLine.load()?.quotas(now: Date(), lastActivity: Date()) ?? [] {
+                    let seen = quota.observedAt.map { ", measured \(Format.age(of: $0))" } ?? ""
+                    print("  \(quota.name): \(quota.percentText)\(seen)")
                 }
             }
             return 0
         } catch {
-            FileHandle.standardError.write(Data("Couldn't update ~/.claude/settings.json (\(error)). Nothing was changed.\n".utf8))
+            FileHandle.standardError.write(Data((message(for: error) + "\n").utf8))
             return 1
+        }
+    }
+
+    static func message(for error: any Error) -> String {
+        switch error as? StatusLineInstaller.Failure {
+        case .editedCommand: "The status line command was edited since. Take Tokenrail's lines out of ~/.claude/settings.json by hand."
+        case .unsafeTapPath: "Tokenrail's own path has characters that aren't safe in a command. Move the app and try again."
+        case .unreadableSettings, nil: "Couldn't update ~/.claude/settings.json. Nothing was changed."
         }
     }
 }

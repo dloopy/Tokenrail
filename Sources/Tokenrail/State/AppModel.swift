@@ -21,14 +21,21 @@ final class AppModel {
 
     private(set) var settings: Preferences
     /// Edited by the settings sheet; applied by "Save changes".
-    var draft: Preferences
+    var draft: Preferences {
+        didSet { if case .failed = saveState, draft != oldValue { saveState = .idle } }
+    }
 
     // MARK: Derived data
 
     private(set) var readings: [TrackerReading] = []
+    /// The settings `readings` were made with. After a change they lag behind
+    /// `settings` for a moment, so labels that say what the numbers are
+    /// (period, currency, source) must come from here.
+    private(set) var shown: Preferences
     private(set) var indexProgress: Double?
-    private(set) var lastUpdated: Date?
     private(set) var storedKeys: [SecretKey: String] = [:] // redacted forms only
+    /// ⌃⌥T couldn't be registered: another app has it.
+    var isHotKeyTaken = false
 
     // MARK: Transient UI state
 
@@ -50,31 +57,43 @@ final class AppModel {
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored private let logStore: LogUsageStore
+    @ObservationIgnored private let live: any UsageSource
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var apiCache: [String: (fetched: Date, outcome: TrackerOutcome)] = [:]
+    /// Counts refreshes. Only the latest one may touch the state.
+    @ObservationIgnored private var currentRefresh = 0
+    @ObservationIgnored private var isScanning = false
+    /// What `readings` were built from.
+    @ObservationIgnored private var outcomes: [String: TrackerOutcome] = [:]
+    /// Local midnight before `outcomes` were made: "today" is another
+    /// question the next day.
+    @ObservationIgnored private var outcomesDay = Date.distantPast
+    @ObservationIgnored private var billedCache = BilledCache()
+    /// On its own, because it can wait for as long as macOS shows a Keychain
+    /// prompt, and nothing else should.
+    @ObservationIgnored private var billedTask: Task<Void, Never>?
     @ObservationIgnored private var ticker: Timer?
     /// Fresh numbers have landed: menu bar and alerts follow.
     @ObservationIgnored var onReadingsUpdated: (() -> Void)?
     @ObservationIgnored var onSettingsApplied: ((_ old: Preferences, _ new: Preferences) -> Void)?
 
-    static let apiTTL: TimeInterval = 10 * 60
     static let refreshInterval: TimeInterval = 60
 
-    init(store: SettingsStore, secrets: any SecretStore, logStore: LogUsageStore) {
+    /// - Parameter live: replaces the real sources in tests.
+    init(store: SettingsStore, secrets: any SecretStore, logStore: LogUsageStore, live: (any UsageSource)? = nil) {
         self.store = store
         self.secrets = secrets
         self.logStore = logStore
+        self.live = live ?? LiveUsageSource(store: logStore, secrets: secrets)
         let loaded = store.load()
         settings = loaded
         draft = loaded
+        shown = loaded
         isExpanded = !loaded.autoHide
         reloadKeyStatus()
         readings = ReadingBuilder.build(settings: loaded, outcomes: [:])
     }
 
     // MARK: Derived helpers
-
-    var visibleReadings: [TrackerReading] { readings }
 
     var activeCardIndex: Int? {
         guard isExpanded, !isSettingsOpen, !isDragging else { return nil }
@@ -87,7 +106,7 @@ final class AppModel {
     func layout(for size: CGSize) -> RailLayout {
         let index = activeCardIndex ?? lastCardIndex
         let height = readings.indices.contains(index)
-            ? DetailCard.height(for: readings[index], currency: settings.currency.code, period: settings.period, isLive: settings.dataMode == .live)
+            ? DetailCard.height(for: readings[index], shown: shown)
             : RailLayout.cardBaseHeight
         return RailLayout(panelSize: size, count: max(readings.count, 1), position: railPosition, cardHeight: height)
     }
@@ -107,107 +126,156 @@ final class AppModel {
 
     // MARK: Refresh pipeline
 
-    func refresh(force: Bool = false) {
-        if force { apiCache.removeAll() }
-        if refreshTask != nil, !force { return }
+    /// Brings the numbers up to date, unless that's already happening.
+    func refresh() {
+        if refreshTask == nil { startRefresh() }
+    }
+
+    /// Like `refresh`, but starts over: something changed, so a refresh that's
+    /// under way would bring the wrong numbers.
+    func reload() {
+        billedTask?.cancel()
+        startRefresh()
+    }
+
+    private func startRefresh() {
         refreshTask?.cancel()
-        let settings = settings
+        currentRefresh += 1
+        let id = currentRefresh, settings = settings
+        isScanning = false
+        indexProgress = nil
         refreshTask = Task { [weak self] in
-            guard let self else { return }
-            let outcomes = await self.loadOutcomes(settings)
-            guard !Task.isCancelled, settings.dataFingerprint == self.settings.dataFingerprint else {
-                self.refreshTask = nil
-                return
-            }
-            withAnimation(Theme.morph) {
-                self.readings = ReadingBuilder.build(settings: self.settings, outcomes: outcomes)
-            }
-            self.lastUpdated = Date()
+            await self?.load(settings, as: id)
+            guard let self, self.currentRefresh == id else { return }
             self.refreshTask = nil
-            self.onReadingsUpdated?()
         }
+        refreshBilled()
     }
 
-    /// Demo/manual data without the async hop, for offscreen snapshots.
-    func loadSynchronouslyForSnapshot() {
-        let source: DemoUsageSource? = settings.dataMode == .demo ? DemoUsageSource() : nil
-        var outcomes: [String: TrackerOutcome] = [:]
-        for tracker in settings.visibleTrackers {
-            if let source {
-                outcomes[tracker.id] = .sample(source.sample(for: tracker, period: settings.period, settings: settings, now: Date(), calendar: .current))
+    /// Asks every source again, billed figures included.
+    func reloadEverything() {
+        billedCache.expire()
+        reload()
+    }
+
+    /// Asks the admin APIs for whatever is due, one request at a time.
+    private func refreshBilled() {
+        let settings = settings, now = Date(), calendar = Calendar.current
+        guard billedTask == nil, settings.dataMode == .live else { return }
+        func key(_ tracker: Tracker) -> BilledCache.Key {
+            .init(tracker: tracker, period: settings.period, now: now, calendar: calendar)
+        }
+        let due = settings.visibleTrackers.filter {
+            $0.connector.secret != nil && billedCache.outcome(for: key($0), now: now) == nil
+        }
+        guard !due.isEmpty else { return }
+        billedTask = Task { [weak self, live] in
+            let answers = await live.outcomes(for: due, period: settings.period, settings: settings, now: now, calendar: calendar)
+            guard let self else { return }
+            self.billedTask = nil
+            // Something changed meanwhile. A cancelled request looks like a
+            // network failure, but it isn't one: ask again.
+            guard !Task.isCancelled else { return self.refreshBilled() }
+            for tracker in due {
+                if let answer = answers[tracker.id] { self.billedCache.record(answer, for: key(tracker), now: Date()) }
             }
+            self.publish(self.outcomes, for: self.shown, as: self.currentRefresh, now: self.outcomesDay)
         }
-        readings = ReadingBuilder.build(settings: settings, outcomes: outcomes)
     }
 
-    /// Fixed outcomes, for offscreen snapshots of Live-mode states.
-    func loadForSnapshot(_ outcomes: [String: TrackerOutcome]) {
-        readings = ReadingBuilder.build(settings: settings, outcomes: outcomes)
-    }
-
-    private func loadOutcomes(_ settings: Preferences) async -> [String: TrackerOutcome] {
+    private func load(_ settings: Preferences, as id: Int) async {
         let trackers = settings.visibleTrackers
-        let now = Date()
-        let calendar = Calendar.current
+        let now = Date(), calendar = Calendar.current
+        func outcomes(_ source: any UsageSource, _ trackers: [Tracker]) async -> [String: TrackerOutcome] {
+            await source.outcomes(for: trackers, period: settings.period, settings: settings, now: now, calendar: calendar)
+        }
+
         switch settings.dataMode {
-        case .demo:
-            return await DemoUsageSource().outcomes(for: trackers, period: settings.period, settings: settings, now: now, calendar: calendar)
-        case .manual:
-            return await ManualUsageSource().outcomes(for: trackers, period: settings.period, settings: settings, now: now, calendar: calendar)
-        case .live:
-            return await liveOutcomes(trackers: trackers, settings: settings, now: now, calendar: calendar)
+        case .demo: return publish(await outcomes(DemoUsageSource(), trackers), for: settings, as: id, now: now)
+        case .manual: return publish(await outcomes(ManualUsageSource(), trackers), for: settings, as: id, now: now)
+        case .live: break
+        }
+
+        // Fast sources first, so that a slow one never holds them up.
+        let logged = trackers.filter(\.connector.readsLogs)
+        let other = trackers.filter { !$0.connector.readsLogs && $0.connector.secret == nil }
+        var result = carriedOver(to: settings, now: now)
+
+        if !logged.isEmpty {
+            // The index saved last time is ready at once, and plan limits
+            // don't need one. Show those, then read what the logs have added.
+            await logStore.load()
+            if logged.contains(where: { result[$0.id] == nil }) {
+                result.merge(await outcomes(live, logged)) { $1 }
+            }
+            publish(result, for: settings, as: id, now: now)
+
+            guard currentRefresh == id else { return }
+            isScanning = true
+            await logStore.refresh(now: now) { [weak self] progress in
+                Task { @MainActor in self?.showProgress(progress, of: logged, as: id) }
+            }
+            guard currentRefresh == id else { return }
+            isScanning = false
+            indexProgress = nil
+            result.merge(await outcomes(live, logged)) { $1 }
+        }
+        publish(result, for: settings, as: id, now: now)
+
+        if !other.isEmpty {
+            result.merge(await outcomes(live, other)) { $1 }
+            publish(result, for: settings, as: id, now: now)
         }
     }
 
-    private func liveOutcomes(trackers: [Tracker], settings: Preferences, now: Date, calendar: Calendar) async -> [String: TrackerOutcome] {
-        let source = LiveUsageSource(store: logStore, secrets: secrets)
-        let local = trackers.filter { $0.connector.readsLogs }
-        let remote = trackers.filter { $0.connector.secret != nil }
-        let other = trackers.filter { !$0.connector.readsLogs && $0.connector.secret == nil }
+    /// Earlier outcomes that still answer the same question, so rings keep
+    /// their numbers during a refresh.
+    private func carriedOver(to settings: Preferences, now: Date) -> [String: TrackerOutcome] {
+        guard shown.dataMode == .live else { return [:] }
+        let before = Dictionary(shown.trackers.map { ($0.id, $0.connector) }, uniquingKeysWith: { $1 })
+        let isSameSpan = shown.period == settings.period && Calendar.current.isDate(now, inSameDayAs: outcomesDay)
+        let valid = settings.visibleTrackers.filter {
+            // Plan quotas are about now, whatever the period.
+            before[$0.id] == $0.connector && (isSameSpan || $0.connector == .antigravity)
+        }
+        return outcomes.filter { id, _ in valid.contains { $0.id == id } }
+    }
 
-        if !local.isEmpty {
-            let firstRun = !(await logStore.hasIndexed)
-            if firstRun {
-                // Show progress rings while the initial index builds.
-                var loading = ReadingBuilder.build(settings: settings, outcomes: [:])
-                for i in loading.indices where local.contains(where: { $0.id == loading[i].id }) {
-                    loading[i].state = .loading(progress: nil)
-                }
-                readings = loading
-            }
-            await logStore.refresh(now: now) { [weak self] progress in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.indexProgress = progress.fraction >= 1 ? nil : progress.fraction
-                    guard progress.isInitialIndex else { return }
-                    for i in self.readings.indices where local.contains(where: { $0.id == self.readings[i].id }) {
-                        self.readings[i].state = .loading(progress: progress.fraction)
-                    }
-                }
+    /// Billed figures come from their cache, whoever publishes.
+    private func publish(_ outcomes: [String: TrackerOutcome], for settings: Preferences, as id: Int, now: Date) {
+        guard currentRefresh == id else { return }
+        var outcomes = outcomes
+        if settings.dataMode == .live {
+            for tracker in settings.visibleTrackers where tracker.connector.secret != nil {
+                let key = BilledCache.Key(tracker: tracker, period: settings.period, now: now, calendar: .current)
+                if let billed = billedCache.outcome(for: key, now: Date()) { outcomes[tracker.id] = billed }
             }
         }
-
-        var result = await source.outcomes(for: local + other, period: settings.period, settings: settings, now: now, calendar: calendar)
-
-        var stale: [Tracker] = []
-        for tracker in remote {
-            let key = "\(tracker.id)|\(tracker.connector.rawValue)|\(settings.period.rawValue)"
-            if let cached = apiCache[key], now.timeIntervalSince(cached.fetched) < Self.apiTTL {
-                result[tracker.id] = cached.outcome
-            } else {
-                stale.append(tracker)
+        self.outcomes = outcomes
+        outcomesDay = Calendar.current.startOfDay(for: now)
+        let fresh = ReadingBuilder.build(settings: settings, outcomes: outcomes)
+        if fresh != readings || shown != settings {
+            withAnimation(Theme.animation(Theme.morph)) {
+                readings = fresh
+                shown = settings
             }
         }
-        if !stale.isEmpty {
-            let fresh = await source.outcomes(for: stale, period: settings.period, settings: settings, now: now, calendar: calendar)
-            for tracker in stale {
-                guard let outcome = fresh[tracker.id] else { continue }
-                result[tracker.id] = outcome
-                // Failures are cached briefly too, so a bad key doesn't hammer the API.
-                apiCache["\(tracker.id)|\(tracker.connector.rawValue)|\(settings.period.rawValue)"] = (now, outcome)
-            }
+        onReadingsUpdated?()
+    }
+
+    /// Only the very first index takes long enough to replace the numbers.
+    private func showProgress(_ progress: LogUsageStore.Progress, of trackers: [Tracker], as id: Int) {
+        guard currentRefresh == id, isScanning else { return }
+        indexProgress = progress.fraction < 1 ? progress.fraction : nil
+        guard progress.isInitialIndex else { return }
+        for index in readings.indices where trackers.contains(where: { $0.id == readings[index].id }) {
+            readings[index].state = .loading(progress: progress.fraction)
         }
-        return result
+    }
+
+    /// Fixed outcomes, for offscreen snapshots.
+    func loadForSnapshot(_ outcomes: [String: TrackerOutcome]) {
+        publish(outcomes, for: settings, as: currentRefresh, now: Date())
     }
 
     // MARK: Interactions
@@ -215,23 +283,26 @@ final class AppModel {
     func hover(_ id: String?) {
         guard hoveredID != id else { return }
         if id != nil { Haptics.tick() }
-        withAnimation(Theme.morph) { hoveredID = id }
+        withAnimation(Theme.animation(Theme.morph)) { hoveredID = id }
         if let id, let index = readings.firstIndex(where: { $0.id == id }) { lastCardIndex = index }
     }
 
     func setExpanded(_ expanded: Bool) {
         guard isExpanded != expanded else { return }
-        withAnimation(Theme.morph) {
+        withAnimation(Theme.animation(Theme.morph)) {
             isExpanded = expanded
             if !expanded { hoveredID = nil }
         }
         if expanded, settings.dataMode == .live { refresh() }
     }
 
+    /// Whether the rail is out to stay, rather than just touched.
+    var isHeldOpen: Bool { isExpanded && (isSticky || !settings.autoHide || settings.pinnedTrackerID != nil) }
+
     func toggleSticky() {
-        if isSticky || (isExpanded && !settings.autoHide) {
+        if isHeldOpen {
             isSticky = false
-            if settings.autoHide { setExpanded(false) }
+            setExpanded(false)
         } else {
             isSticky = true
             setExpanded(true)
@@ -242,16 +313,18 @@ final class AppModel {
         var next = settings
         next.pinnedTrackerID = settings.pinnedTrackerID == id ? nil : id
         Haptics.confirm()
-        withAnimation(Theme.snappy) { persistImmediate(next) }
+        withAnimation(Theme.animation(Theme.snappy)) { persistImmediate(next) }
         if let index = readings.firstIndex(where: { $0.id == id }) { lastCardIndex = index }
     }
 
     // MARK: Claude Code status line tap
 
-    private(set) var claudeTapInstalled = StatusLineInstaller.isInstalled()
+    private(set) var claudeTapInstalled = StatusLineInstaller.isWorking()
     private(set) var claudeTapError: String?
+    /// When Claude's limits were last measured, by the tap or by Orca.
     var claudeLimitsSeenAt: Date? {
-        ClaudeStatusLine.load().map { Date(timeIntervalSince1970: $0.observedAt) }
+        let claude = shown.trackers.filter { $0.connector == .claudeCodeLogs }.map(\.id)
+        return readings.filter { claude.contains($0.id) }.flatMap(\.quotas).compactMap(\.observedAt).max()
     }
 
     func setClaudeTap(_ on: Bool) {
@@ -260,10 +333,10 @@ final class AppModel {
             claudeTapError = nil
             Haptics.confirm()
         } catch {
-            claudeTapError = "Couldn't update ~/.claude/settings.json. Nothing was changed."
+            claudeTapError = StatusLineCommand.message(for: error)
         }
-        claudeTapInstalled = StatusLineInstaller.isInstalled()
-        refresh(force: true)
+        claudeTapInstalled = StatusLineInstaller.isWorking()
+        reload()
     }
 
     /// Today → 7 days → 30 days → Today, from the card's period chip.
@@ -273,22 +346,30 @@ final class AppModel {
         var next = settings
         next.period = all[(index + 1) % all.count]
         Haptics.tick()
-        withAnimation(Theme.snappy) { persistImmediate(next) }
+        withAnimation(Theme.animation(Theme.snappy)) { persistImmediate(next) }
         draft.period = next.period
-        refresh(force: true)
+        reload()
     }
 
     func openSettings(_ tab: SettingsTab? = nil) {
-        draft = settings
+        // Opened again from the menu bar: keep unsaved edits.
+        if !isSettingsOpen { draft = settings }
         if let tab { settingsTab = tab }
-        withAnimation(Theme.morph) {
+        withAnimation(Theme.animation(Theme.morph)) {
             isExpanded = true
             isSettingsOpen = true
         }
     }
 
+    /// Another currency comes with its own rate: the one saved for it, or a
+    /// typical one to start from.
+    func setDraftCurrency(_ code: CurrencyCode) {
+        draft.currency.code = code
+        draft.currency.perUSD = settings.currency.code == code ? settings.currency.perUSD : code.typicalPerUSD
+    }
+
     func closeSettings() {
-        withAnimation(Theme.morph) { isSettingsOpen = false }
+        withAnimation(Theme.animation(Theme.morph)) { isSettingsOpen = false }
     }
 
     func commitDrag(_ position: Double) {
@@ -321,15 +402,24 @@ final class AppModel {
         settings = clean
         draft = clean
         Haptics.confirm()
-        withAnimation(Theme.snappy) { saveState = .saved }
+        withAnimation(Theme.animation(Theme.snappy)) { saveState = .saved }
         if !clean.autoHide { setExpanded(true) }
         onSettingsApplied?(old, clean)
-        refresh(force: true)
+        reload()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1.6))
             guard let self, self.saveState == .saved else { return }
-            withAnimation(Theme.snappy) { self.saveState = .idle }
+            withAnimation(Theme.animation(Theme.snappy)) { self.saveState = .idle }
         }
+    }
+
+    /// macOS declined to open the app at login: say so, and don't pretend.
+    func loginItemFailed(_ message: String) {
+        var next = settings
+        next.launchAtLogin = false
+        persistImmediate(next)
+        draft.launchAtLogin = false
+        saveState = .failed(message)
     }
 
     // MARK: Secrets
@@ -345,23 +435,25 @@ final class AppModel {
             return "Keychain refused the key"
         }
         reloadKeyStatus()
-        apiCache.removeAll()
-        refresh(force: true)
+        billedCache.removeAll()
+        reload()
         return nil
     }
 
-    func removeKey(_ key: SecretKey) {
-        try? secrets.delete(key)
+    /// Returns an error message on failure.
+    func removeKey(_ key: SecretKey) -> String? {
+        do {
+            try secrets.delete(key)
+        } catch {
+            return "Keychain didn't remove the key. Delete it in Keychain Access"
+        }
         reloadKeyStatus()
-        apiCache.removeAll()
-        refresh(force: true)
+        billedCache.removeAll()
+        reload()
+        return nil
     }
 
     private func reloadKeyStatus() {
-        var status: [SecretKey: String] = [:]
-        for key in SecretKey.allCases {
-            if let value = try? secrets.read(key), !value.isEmpty { status[key] = SecretKey.redacted(value) }
-        }
-        storedKeys = status
+        storedKeys = SecretKey.allCases.reduce(into: [:]) { $0[$1] = secrets.hint($1) }
     }
 }

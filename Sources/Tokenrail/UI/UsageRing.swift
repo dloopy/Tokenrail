@@ -6,27 +6,26 @@ import TokenrailCore
 struct UsageRing: View {
     let reading: TrackerReading
     let isActive: Bool
+    let isHovered: Bool
     let isRevealed: Bool
     let revealDelay: Double
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: Double
 
-    init(reading: TrackerReading, isActive: Bool, isRevealed: Bool, revealDelay: Double) {
+    init(reading: TrackerReading, isActive: Bool, isHovered: Bool, isRevealed: Bool, revealDelay: Double) {
         self.reading = reading
         self.isActive = isActive
+        self.isHovered = isHovered
         self.isRevealed = isRevealed
         self.revealDelay = revealDelay
         // Snapshots render one frame, so they start at the final value.
         let settled = isRevealed && SnapshotMode.isActive
-        _shown = State(initialValue: settled && reading.state == .ready ? reading.fraction : 0)
+        _shown = State(initialValue: settled && reading.hasLevel ? reading.fraction : 0)
     }
 
     private var target: Double {
-        switch reading.state {
-        case .ready: reading.fraction
-        case .loading, .failed: 0
-        }
+        reading.hasLevel ? reading.fraction : 0
     }
 
     var body: some View {
@@ -41,7 +40,7 @@ struct UsageRing: View {
                 Circle()
                     .stroke(Theme.track, lineWidth: lineWidth)
 
-                if case .loading(let progress) = reading.state {
+                if isRevealed, !reading.hasLevel, case .loading(let progress) = reading.state {
                     LoadingArc(progress: progress, color: reading.accent.tip, lineWidth: lineWidth)
                 }
 
@@ -73,7 +72,7 @@ struct UsageRing: View {
             }
             .rotationEffect(.degrees(-90))
 
-            ProviderGlyph(provider: reading.provider, spin: isActive && reading.provider == .anthropic)
+            ProviderGlyph(provider: reading.provider, spin: isHovered && reading.provider == .anthropic)
                 .frame(width: 25, height: 25)
                 .opacity(isDimmed ? 0.5 : 1)
 
@@ -88,9 +87,9 @@ struct UsageRing: View {
         .frame(width: RailLayout.ringDiameter, height: RailLayout.ringDiameter)
         .scaleEffect(isActive ? 1.07 : 1)
         .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: isActive)
-        .onAppear { sync(animated: true) }
-        .onChange(of: target) { sync(animated: true) }
-        .onChange(of: isRevealed) { sync(animated: true) }
+        .onAppear { sync() }
+        .onChange(of: target) { sync() }
+        .onChange(of: isRevealed) { sync() }
     }
 
     private var isDimmed: Bool {
@@ -98,13 +97,9 @@ struct UsageRing: View {
         return false
     }
 
-    private func sync(animated: Bool) {
-        let value = isRevealed ? target : 0
-        if reduceMotion || !animated {
-            shown = value
-        } else {
-            withAnimation(Theme.ringFill.delay(isRevealed ? revealDelay : 0)) { shown = value }
-        }
+    private func sync() {
+        let animation = Theme.animation(Theme.ringFill, reduceMotion: reduceMotion)
+        withAnimation(animation.delay(isRevealed && !reduceMotion ? revealDelay : 0)) { shown = isRevealed ? target : 0 }
     }
 }
 
@@ -116,7 +111,7 @@ private struct LoadingArc: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.animation(paused: reduceMotion || progress != nil)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let head = progress.map { min(max($0, 0.03), 1) } ?? 0.22
             Circle()

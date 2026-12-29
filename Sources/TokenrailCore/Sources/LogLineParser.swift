@@ -4,6 +4,7 @@ import Foundation
 /// identifiers only: message text never leaves the parser.
 public struct LogUsageEvent: Equatable, Sendable {
     public var timestamp: Double
+    /// Model id, marked by `PriceBook.pricedID` if the request cost more.
     public var model: String
     public var tokens: TokenCounts
     /// Stable identity for de-duplication (Claude Code writes one line per
@@ -23,13 +24,6 @@ public enum LogKind: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claudeCode: [Array("\"output_tokens\"".utf8)]
         case .codex: [Array("\"token_count\"".utf8), Array("\"turn_context\"".utf8)]
-        }
-    }
-
-    public var provider: Provider {
-        switch self {
-        case .claudeCode: .anthropic
-        case .codex: .openAI
         }
     }
 
@@ -90,10 +84,12 @@ public enum LogLineParser {
         )
         guard !tokens.isZero else { return nil }
 
+        let prompt = tokens.input + tokens.cacheWrite5m + tokens.cacheWrite1h + tokens.cacheRead
+        let priced = PriceBook.pricedID(model, promptTokens: prompt, isFast: usage["speed"] as? String == "fast")
         let messageID = message["id"] as? String
         let requestID = object["requestId"] as? String
         let key = (messageID ?? requestID).map { "\($0)|\(requestID ?? "")" }
-        return LogUsageEvent(timestamp: timestamp, model: model, tokens: tokens, dedupeKey: key, cwd: object["cwd"] as? String)
+        return LogUsageEvent(timestamp: timestamp, model: priced, tokens: tokens, dedupeKey: key, cwd: object["cwd"] as? String)
     }
 
     // MARK: Codex
@@ -122,38 +118,46 @@ public enum LogLineParser {
         else { return nil }
 
         // Rate-limit refreshes repeat the same totals, so read limits first.
-        if let limits = planLimits(payload["rate_limits"], at: timestamp),
-           limits.observedAt >= state.limits?.observedAt ?? 0 {
-            state.limits = limits
+        if let limits = planLimits(payload["rate_limits"], at: timestamp) {
+            state.limits = state.limits?.merging(limits) ?? limits
         }
 
         guard let info = payload["info"] as? [String: Any],
               let last = info["last_token_usage"] as? [String: Any]
         else { return nil }
 
+        // Codex compresses finished logs into a new file and copies history
+        // into resumed sessions. The moment and the running total identify an
+        // event wherever it turns up.
+        var key: String?
         if let total = info["total_token_usage"] as? [String: Any] {
             let running = int(total["total_tokens"])
+            key = "codex|\(stamp)|\(running)"
             if let previous = state.lastTotal, previous == running { return nil }
             state.lastTotal = running
         }
 
-        // OpenAI reports cached tokens as a subset of input tokens, and
-        // reasoning tokens as a subset of output tokens.
+        // OpenAI reports cached and cache-written tokens as subsets of input,
+        // and reasoning tokens as a subset of output.
         let input = int(last["input_tokens"])
         let cached = min(int(last["cached_input_tokens"]), input)
+        let written = min(int(last["cache_write_input_tokens"]), input - cached)
         let tokens = TokenCounts(
-            input: input - cached,
+            input: input - cached - written,
             output: int(last["output_tokens"]),
+            cacheWrite5m: written,
             cacheRead: cached
         )
         guard !tokens.isZero else { return nil }
-        return LogUsageEvent(timestamp: timestamp, model: state.model ?? "gpt", tokens: tokens, dedupeKey: nil, cwd: state.cwd)
+        let model = PriceBook.pricedID(state.model ?? "gpt", promptTokens: input)
+        return LogUsageEvent(timestamp: timestamp, model: model, tokens: tokens, dedupeKey: key, cwd: state.cwd)
     }
 
     /// `{"primary":{"used_percent":4.0,"window_minutes":300,"resets_at":…},
     ///   "secondary":{…},"plan_type":"plus"}`
     static func planLimits(_ value: Any?, at timestamp: Double) -> PlanLimits? {
-        guard let limits = value as? [String: Any] else { return nil }
+        // Other ids are allowances for single models, not the plan's.
+        guard let limits = value as? [String: Any], limits["limit_id"] as? String ?? "codex" == "codex" else { return nil }
         let windows: [PlanLimits.Window] = ["primary", "secondary"].compactMap { key in
             guard let window = limits[key] as? [String: Any],
                   let used = (window["used_percent"] as? NSNumber)?.doubleValue,
@@ -161,20 +165,15 @@ public enum LogLineParser {
             else { return nil }
             let reset = (window["resets_at"] as? NSNumber)?.doubleValue
                 ?? (window["resets_in_seconds"] as? NSNumber).map { timestamp + $0.doubleValue }
-            return PlanLimits.Window(usedPercent: used, windowMinutes: minutes, resetsAt: reset)
+            return PlanLimits.Window(usedPercent: used, windowMinutes: minutes, resetsAt: reset, observedAt: timestamp)
         }
-        guard !windows.isEmpty else { return nil }
-        return PlanLimits(observedAt: timestamp, windows: windows, planType: limits["plan_type"] as? String)
+        return windows.isEmpty ? nil : PlanLimits(windows: windows)
     }
 
     // MARK: Helpers
 
     static func int(_ value: Any?) -> Int64 {
-        switch value {
-        case let n as NSNumber: return max(0, n.int64Value)
-        case let i as Int: return Int64(max(0, i))
-        default: return 0
-        }
+        min(max((value as? NSNumber)?.int64Value ?? 0, 0), TokenCounts.limit)
     }
 
     /// Timestamp of a raw line without JSON parsing, used to binary-search

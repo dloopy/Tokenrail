@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TokenrailCore
 
@@ -9,16 +10,26 @@ enum Theme {
     static let hairline = Color.white.opacity(0.07)
     static let track = Color.white.opacity(0.085)
     static let primaryText = Color.white.opacity(0.94)
-    static let secondaryText = Color.white.opacity(0.56)
-    static let tertiaryText = Color.white.opacity(0.34)
+    static let secondaryText = Color.white.opacity(0.66)
+    /// The faintest that still has 4.5:1 contrast on the slab.
+    static let tertiaryText = Color.white.opacity(0.5)
+    static let warning = Color.orange.opacity(0.9)
 
     /// Expansion and card morphs. Slightly under-damped for a liquid settle.
     static let morph = Animation.spring(response: 0.42, dampingFraction: 0.78)
     static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.82)
+    static let press = Animation.spring(response: 0.22, dampingFraction: 0.7)
+    /// Hover highlights and other small fades.
+    static let fade = Animation.easeOut(duration: 0.15)
     static let ringFill = Animation.spring(response: 0.9, dampingFraction: 0.86)
 
     static func animation(_ base: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.16) : base
+    }
+
+    /// Outside a view, where there's no environment to read the setting from.
+    @MainActor static func animation(_ base: Animation) -> Animation {
+        animation(base, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }
 

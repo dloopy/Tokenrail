@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import TokenrailCore
@@ -11,11 +12,11 @@ struct AntigravityTests {
 
     @Test func parsesQuotasFoldingVariantsAndSkippingDisabled() throws {
         let quotas = try AntigravityQuotaParser.parse(fixture())
-        #expect(quotas.map(\.label) == ["Gemini 4 Hydrogen", "Gemini 4 Neon"])
+        #expect(quotas.map(\.name) == ["Gemini 4 Hydrogen", "Gemini 4 Neon"])
         // Variants share an allowance: the tighter one wins.
-        #expect(abs(quotas[0].usedFraction - 0.4) < 1e-9)
+        #expect(abs(quotas[0].used - 0.4) < 1e-9)
         // Proto3 omits zero: a reset time without a fraction means exhausted.
-        #expect(quotas[1].usedFraction == 1)
+        #expect(quotas[1].used == 1)
         #expect(quotas[1].resetsAt == ISOTimestamp.parse("2026-12-18T01:00:00Z"))
     }
 
@@ -88,6 +89,39 @@ struct AntigravityTests {
         #expect(transport.schemes.suffix(1) == ["https"]) // straight to the endpoint that worked
     }
 
+    @Test(arguments: [(AF_INET, true), (AF_INET6, false)])
+    func onlyPortsReachableOn127001Count(family: Int32, counts: Bool) throws {
+        let fd = socket(family, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var port = in_port_t(0)
+        if family == AF_INET {
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = UInt32(INADDR_LOOPBACK).bigEndian
+            port = try listen(fd, on: &address) { $0.sin_port }
+        } else {
+            var only: Int32 = 1
+            setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &only, socklen_t(MemoryLayout<Int32>.size))
+            var address = sockaddr_in6()
+            address.sin6_family = sa_family_t(AF_INET6)
+            address.sin6_addr = in6addr_loopback
+            port = try listen(fd, on: &address) { $0.sin6_port }
+        }
+        #expect(ProcessInfoReader.listeningTCPPorts(getpid()).contains(Int(UInt16(bigEndian: port))) == counts)
+    }
+
+    private func listen<Address>(_ fd: Int32, on address: inout Address, port: (Address) -> in_port_t) throws -> in_port_t {
+        var length = socklen_t(MemoryLayout<Address>.size)
+        try withUnsafeMutablePointer(to: &address) { pointer in
+            try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                try #require(bind(fd, $0, length) == 0)
+                try #require(Darwin.listen(fd, 1) == 0)
+                try #require(getsockname(fd, $0, &length) == 0)
+            }
+        }
+        return port(address)
+    }
+
     @Test func clientReportsWhenNothingIsRunning() async {
         let client = AntigravityClient(locator: FixedLocator([]), transport: FakeTransport { _ in (Data(), 200) })
         await #expect(throws: UsageError.appNotRunning("Antigravity")) { try await client.fetchQuotas() }
@@ -100,8 +134,8 @@ struct AntigravityTests {
     }
 
     @Test func liveSourceTurnsQuotasIntoAQuotaReading() async throws {
-        let quotas = [QuotaUsage(label: "Gemini 4 Hydrogen", usedFraction: 0.4, resetsAt: nil),
-                      QuotaUsage(label: "Gemini 4 Neon", usedFraction: 0.9, resetsAt: nil)]
+        let quotas = [QuotaUsage(name: "Gemini 4 Hydrogen", used: 0.4, resetsAt: nil),
+                      QuotaUsage(name: "Gemini 4 Neon", used: 0.9, resetsAt: nil)]
         let source = LiveUsageSource(
             store: LogUsageStore(roots: [:], indexURL: nil), secrets: EphemeralSecretStore(),
             fetchQuotas: { quotas }
@@ -152,7 +186,7 @@ struct ModelBreakdownTests {
         let readings = ReadingBuilder.build(settings: prefs, outcomes: ["anthropic": .sample(sample)])
         let reading = try #require(readings.first { $0.id == "anthropic" })
         #expect(reading.title == "Claude Code")
-        #expect(sample.topModel == "claude-fable-5-2")
+        #expect(sample.models.first?.model == "claude-fable-5-2")
         let names = reading.models.map(\.name)
         #expect(names.count == 2)
         #expect(names.first == "Claude Fable 5.2" || names.first == "Claude Opus 5.5")

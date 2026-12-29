@@ -6,11 +6,11 @@ private let now = ISOTimestamp.parse("2026-12-16T12:00:00Z")!
 private let week = 10_080
 
 /// A weekly limit `elapsed` days into its window.
-private func weekly(_ used: Double, elapsed: Double, observedAt: Date? = nil) -> QuotaLine {
-    QuotaLine(name: "Weekly limit", used: used, resetsAt: now.addingTimeInterval((7 - elapsed) * 86_400), windowMinutes: week, observedAt: observedAt)
+private func weekly(_ used: Double, elapsed: Double, observedAt: Date? = nil, certainty: QuotaUsage.Certainty = .current) -> QuotaUsage {
+    QuotaUsage(name: "Weekly limit", used: used, resetsAt: now.addingTimeInterval((7 - elapsed) * 86_400), windowMinutes: week, observedAt: observedAt, certainty: certainty)
 }
 
-private func reading(_ quotas: [QuotaLine], id: String = "anthropic", title: String = "Claude Code", spent: Double = 0) -> TrackerReading {
+private func reading(_ quotas: [QuotaUsage], id: String = "anthropic", title: String = "Claude Code", spent: Double = 0) -> TrackerReading {
     TrackerReading(
         id: id, title: title, provider: .anthropic, accent: .coral, spent: spent, budget: 100, tokens: .zero,
         hasTokenCounts: true, series: [], sourceLabel: "", isEstimate: true, state: .ready, quotas: quotas
@@ -35,25 +35,34 @@ struct PaceTests {
         #expect(weekly(0.79, elapsed: 4).paceText(now: now, withReset: false) == "Runs out in 1d 1h")
     }
 
-    @Test func staleSnapshotsUseTheTimeTheyWereTaken() {
-        // Measured two days ago at 50%, three days in: that's too fast, even
-        // though 50% five days in would be fine.
-        let quota = weekly(0.5, elapsed: 5, observedAt: now.addingTimeInterval(-2 * 86_400))
-        guard case .runsOut = quota.forecast(now: now) else { Issue.record("expected runsOut"); return }
-        guard case .lasts = weekly(0.5, elapsed: 5).forecast(now: now) else { Issue.record("expected lasts"); return }
+    @Test func oldReadingsUseTheTimeTheyWereTaken() {
+        // 70% after three days, and used since: at that rate the other 30%
+        // goes in 1.3 days from now, before the reset in two. Had it stayed at
+        // 70% for all five days, it would last.
+        let seen = now.addingTimeInterval(-2 * 86_400)
+        guard case .runsOut(let date) = weekly(0.7, elapsed: 5, observedAt: seen, certainty: .atLeast).forecast(now: now) else { Issue.record("expected runsOut"); return }
+        #expect(abs(date.timeIntervalSince(now) - 0.3 / 0.7 * 3 * 86_400) < 1)
+        guard case .lasts = weekly(0.7, elapsed: 5, observedAt: seen).forecast(now: now) else { Issue.record("expected lasts"); return }
+    }
+
+    @Test func anIdleLimitIsNeverAboutToRunOut() {
+        // Used fast, then left alone: nothing is draining it now.
+        let idle = weekly(0.9, elapsed: 6.9, observedAt: now.addingTimeInterval(-5 * 86_400))
+        #expect(idle.paceText(now: now)?.hasPrefix("On pace") == true)
+        #expect(!idle.isAtRisk(now: now))
     }
 
     @Test func staysSilentWithoutEnoughToGoOn() {
         #expect(weekly(0.1, elapsed: 0.2).forecast(now: now) == nil) // just opened
-        #expect(QuotaLine(name: "x", used: 0.5, resetsAt: nil, windowMinutes: week).forecast(now: now) == nil)
-        #expect(QuotaLine(name: "x", used: 0.5, resetsAt: now.addingTimeInterval(60)).forecast(now: now) == nil)
+        #expect(QuotaUsage(name: "x", used: 0.5, resetsAt: nil, windowMinutes: week).forecast(now: now) == nil)
+        #expect(QuotaUsage(name: "x", used: 0.5, resetsAt: now.addingTimeInterval(60)).forecast(now: now) == nil)
         #expect(weekly(1, elapsed: 0.2).forecast(now: now) == .usedUp)
         #expect(weekly(0, elapsed: 3).forecast(now: now) == .lasts(projected: 0))
     }
 
     @Test func urgencyPrefersWhatStopsYouOverTheHighestNumber() {
         let safe = weekly(0.85, elapsed: 6.9)
-        let risky = QuotaLine(name: "5-hour limit", used: 0.6, resetsAt: now.addingTimeInterval(3 * 3_600), windowMinutes: 300)
+        let risky = QuotaUsage(name: "5-hour limit", used: 0.6, resetsAt: now.addingTimeInterval(3 * 3_600), windowMinutes: 300)
         #expect([safe, risky].mostUrgent(now: now)?.name == "5-hour limit")
         let bar = MenuBarSummary.make([reading([safe, risky])], currency: .eur, period: .today, now: now)
         #expect(bar?.text == "60% · 1h 20m")
@@ -96,6 +105,15 @@ struct LimitAlertTests {
         var asleep = LimitAlerts()
         _ = asleep.evaluate([reading([weekly(0.95, elapsed: 5)])], now: now)
         #expect(asleep.evaluate([], now: after.addingTimeInterval(86_400)).isEmpty)
+    }
+
+    @Test func twoCapsOfTheSameLengthAlertOnceEach() throws {
+        let time = now.timeIntervalSince1970
+        let payload = #"{"rate_limits":{"seven_day":{"used_percentage":95,"resets_at":\#(time + 6 * 86_400)},"spend_limit":{"used_percentage":95,"resets_at":\#(time + 86_400),"period":"weekly"}}}"#
+        let quotas = try #require(ClaudeStatusLine.limits(fromPayload: Data(payload.utf8), now: now)).quotas(now: now, lastActivity: nil)
+        var alerts = LimitAlerts()
+        #expect(alerts.evaluate([reading(quotas)], now: now).count == 2)
+        #expect(alerts.evaluate([reading(quotas)], now: now).isEmpty)
     }
 
     @Test func survivesARelaunch() throws {
@@ -159,7 +177,7 @@ struct ProjectTests {
         prefs.currency = CurrencySettings(code: .usd)
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
-        let source = LiveUsageSource(store: store, secrets: EphemeralSecretStore(), claudeLimits: { nil })
+        let source = LiveUsageSource(store: store, secrets: EphemeralSecretStore(), limits: .none)
         let trackers = Array(prefs.trackers.prefix(2))
         let outcomes = await source.outcomes(for: trackers, period: .today, settings: prefs, now: now, calendar: utc)
         let projects = ReadingBuilder.projects(ReadingBuilder.build(settings: prefs, outcomes: outcomes))

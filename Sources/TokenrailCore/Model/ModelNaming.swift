@@ -8,7 +8,7 @@ import Foundation
 ///     gemini-2.5-pro             → Gemini 2.5 Pro
 public enum ModelNaming {
     public static func displayName(for modelID: String) -> String {
-        let raw = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let raw = PriceBook.plainID(modelID).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !raw.isEmpty else { return "Unknown model" }
 
         var parts = raw.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)

@@ -59,8 +59,6 @@ public struct BilledUsage: Equatable, Sendable {
     public var costByModel: [String: Double] = [:]
     /// USD per UTC day, keyed by the day's start.
     public var costByDay: [Date: Double] = [:]
-
-    public var topModel: String? { costByModel.max { $0.value < $1.value }?.key }
 }
 
 enum HTTPStatus {
@@ -75,14 +73,48 @@ enum HTTPStatus {
     }
 }
 
-/// UTC-midnight range that covers `interval`, as the admin APIs bucket by UTC day.
-func utcDayRange(covering interval: DateInterval) -> (start: Date, end: Date) {
-    var utc = Calendar(identifier: .gregorian)
-    utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
-    let start = utc.startOfDay(for: interval.start)
-    let endDay = utc.startOfDay(for: interval.end)
-    let end = utc.date(byAdding: .day, value: 1, to: endDay) ?? interval.end
-    return (start, end)
+/// The admin APIs only bill by UTC day.
+enum UTCDays {
+    /// The UTC days that stand in for local days: one each, the one whose
+    /// midday falls on it. Taking every UTC day that overlaps would count an
+    /// extra day almost everywhere.
+    static func matching(localDaysFrom start: Date, through now: Date, calendar: Calendar) -> DateInterval {
+        let today = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 1, to: today) ?? now
+        let first = firstDay(withMiddayFrom: start)
+        return DateInterval(start: first, end: max(firstDay(withMiddayFrom: end), first))
+    }
+
+    private static func firstDay(withMiddayFrom date: Date) -> Date {
+        let day = 86_400.0
+        return Date(timeIntervalSince1970: ((date.timeIntervalSince1970 - day / 2) / day).rounded(.up) * day)
+    }
+}
+
+/// What both admin APIs share: cursor pages of JSON.
+enum AdminAPI {
+    static let maxPages = 20
+
+    /// Feeds every page to `apply`. Throws rather than pass off a partial
+    /// answer as a total.
+    static func pages(
+        _ transport: any HTTPTransport, notFound: String,
+        request: (_ page: String?) -> URLRequest, apply: ([[String: Any]]) -> Void
+    ) async throws {
+        var page: String?
+        for _ in 0..<maxPages {
+            let (data, response) = try await transport.get(request(page))
+            try HTTPStatus.check(response, notFound: notFound)
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = object["data"] as? [[String: Any]]
+            else { throw UsageError.badResponse }
+            apply(rows)
+            guard object["has_more"] as? Bool == true else { return }
+            guard let next = object["next_page"] as? String, !next.isEmpty else { throw UsageError.badResponse }
+            page = next
+        }
+        throw UsageError.notAvailable("Too much usage to add up")
+    }
 }
 
 // MARK: - Anthropic
@@ -99,31 +131,19 @@ public struct AnthropicAnalyticsClient: Sendable {
         self.transport = transport
     }
 
-    public func fetch(_ interval: DateInterval) async throws -> BilledUsage {
-        let range = utcDayRange(covering: interval)
+    /// - Parameter days: whole UTC days.
+    public func fetch(_ days: DateInterval) async throws -> BilledUsage {
+        let missing = "Analytics API isn't enabled for this organization"
         var result = BilledUsage()
-        try await paginate(endpoint: "cost", range: range) { page in
-            try Self.applyCostPage(page, to: &result)
-        }
+        try await AdminAPI.pages(transport, notFound: missing) { request(endpoint: "cost", range: days, page: $0) } apply: { Self.applyCosts($0, to: &result) }
         // Token counts are a nice-to-have; cost is what the ring shows.
-        try? await paginate(endpoint: "usage", range: range) { page in
-            try Self.applyUsagePage(page, to: &result)
-        }
+        var tokens = TokenCounts.zero
+        let counted: Void? = try? await AdminAPI.pages(transport, notFound: missing) { request(endpoint: "usage", range: days, page: $0) } apply: { Self.applyUsage($0, to: &tokens) }
+        if counted != nil { (result.tokens, result.hasTokens) = (tokens, true) }
         return result
     }
 
-    private func paginate(endpoint: String, range: (start: Date, end: Date), apply: (Data) throws -> Void) async throws {
-        var page: String?
-        for _ in 0..<20 { // Hard stop: never loop forever on a misbehaving cursor.
-            let (data, response) = try await transport.get(request(endpoint: endpoint, range: range, page: page))
-            try HTTPStatus.check(response, notFound: "Analytics API isn't enabled for this organization")
-            try apply(data)
-            guard let next = Self.nextPage(data) else { return }
-            page = next
-        }
-    }
-
-    func request(endpoint: String, range: (start: Date, end: Date), page: String?) -> URLRequest {
+    func request(endpoint: String, range: DateInterval, page: String?) -> URLRequest {
         var components = URLComponents(url: Self.base.appending(path: endpoint), resolvingAgainstBaseURL: false)!
         let iso = ISO8601DateFormatter()
         var items = [
@@ -143,19 +163,8 @@ public struct AnthropicAnalyticsClient: Sendable {
         return request
     }
 
-    static func nextPage(_ data: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["has_more"] as? Bool == true,
-              let next = object["next_page"] as? String, !next.isEmpty
-        else { return nil }
-        return next
-    }
-
     /// `data[].cost.amount` is a decimal string in **cents**.
-    static func applyCostPage(_ data: Data, to result: inout BilledUsage) throws {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rows = object["data"] as? [[String: Any]]
-        else { throw UsageError.badResponse }
+    static func applyCosts(_ rows: [[String: Any]], to result: inout BilledUsage) {
         for row in rows {
             guard let cost = row["cost"] as? [String: Any],
                   let amount = (cost["amount"] as? String).flatMap(Double.init) ?? (cost["amount"] as? NSNumber)?.doubleValue,
@@ -171,21 +180,17 @@ public struct AnthropicAnalyticsClient: Sendable {
         }
     }
 
-    static func applyUsagePage(_ data: Data, to result: inout BilledUsage) throws {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rows = object["data"] as? [[String: Any]]
-        else { throw UsageError.badResponse }
+    static func applyUsage(_ rows: [[String: Any]], to tokens: inout TokenCounts) {
         for row in rows {
             guard let usage = row["usage"] as? [String: Any] else { continue }
             let creation = usage["cache_creation"] as? [String: Any]
-            result.tokens += TokenCounts(
+            tokens += TokenCounts(
                 input: LogLineParser.int(usage["uncached_input_tokens"]),
                 output: LogLineParser.int(usage["output_tokens"]),
                 cacheWrite5m: LogLineParser.int(creation?["ephemeral_5m_input_tokens"]),
                 cacheWrite1h: LogLineParser.int(creation?["ephemeral_1h_input_tokens"]),
                 cacheRead: LogLineParser.int(usage["cache_read_input_tokens"])
             )
-            result.hasTokens = true
         }
     }
 }
@@ -204,30 +209,19 @@ public struct OpenAIUsageClient: Sendable {
         self.transport = transport
     }
 
-    public func fetch(_ interval: DateInterval) async throws -> BilledUsage {
-        let range = utcDayRange(covering: interval)
+    /// - Parameter days: whole UTC days.
+    public func fetch(_ days: DateInterval) async throws -> BilledUsage {
+        let missing = "Usage API isn't available for this organization"
+        let byItem = [URLQueryItem(name: "group_by", value: "line_item")]
         var result = BilledUsage()
-        try await paginate(path: "costs", range: range, extra: [URLQueryItem(name: "group_by", value: "line_item")]) { page in
-            try Self.applyCostPage(page, to: &result)
-        }
-        try? await paginate(path: "usage/completions", range: range, extra: []) { page in
-            try Self.applyUsagePage(page, to: &result)
-        }
+        try await AdminAPI.pages(transport, notFound: missing) { request(path: "costs", range: days, extra: byItem, page: $0) } apply: { Self.applyCosts($0, to: &result) }
+        var tokens = TokenCounts.zero
+        let counted: Void? = try? await AdminAPI.pages(transport, notFound: missing) { request(path: "usage/completions", range: days, extra: [], page: $0) } apply: { Self.applyUsage($0, to: &tokens) }
+        if counted != nil { (result.tokens, result.hasTokens) = (tokens, true) }
         return result
     }
 
-    private func paginate(path: String, range: (start: Date, end: Date), extra: [URLQueryItem], apply: (Data) throws -> Void) async throws {
-        var page: String?
-        for _ in 0..<20 {
-            let (data, response) = try await transport.get(request(path: path, range: range, extra: extra, page: page))
-            try HTTPStatus.check(response, notFound: "Usage API isn't available for this organization")
-            try apply(data)
-            guard let next = AnthropicAnalyticsClient.nextPage(data) else { return }
-            page = next
-        }
-    }
-
-    func request(path: String, range: (start: Date, end: Date), extra: [URLQueryItem], page: String?) -> URLRequest {
+    func request(path: String, range: DateInterval, extra: [URLQueryItem], page: String?) -> URLRequest {
         var components = URLComponents(url: Self.base.appending(path: path), resolvingAgainstBaseURL: false)!
         var items = [
             URLQueryItem(name: "start_time", value: String(Int(range.start.timeIntervalSince1970))),
@@ -244,10 +238,7 @@ public struct OpenAIUsageClient: Sendable {
     }
 
     /// `data[].results[].amount.value` is in dollars.
-    static func applyCostPage(_ data: Data, to result: inout BilledUsage) throws {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let buckets = object["data"] as? [[String: Any]]
-        else { throw UsageError.badResponse }
+    static func applyCosts(_ buckets: [[String: Any]], to result: inout BilledUsage) {
         for bucket in buckets {
             let start = (bucket["start_time"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
             for item in bucket["results"] as? [[String: Any]] ?? [] {
@@ -266,16 +257,12 @@ public struct OpenAIUsageClient: Sendable {
         }
     }
 
-    static func applyUsagePage(_ data: Data, to result: inout BilledUsage) throws {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let buckets = object["data"] as? [[String: Any]]
-        else { throw UsageError.badResponse }
+    static func applyUsage(_ buckets: [[String: Any]], to tokens: inout TokenCounts) {
         for bucket in buckets {
             for item in bucket["results"] as? [[String: Any]] ?? [] {
                 let input = LogLineParser.int(item["input_tokens"])
                 let cached = min(LogLineParser.int(item["input_cached_tokens"]), input)
-                result.tokens += TokenCounts(input: input - cached, output: LogLineParser.int(item["output_tokens"]), cacheRead: cached)
-                result.hasTokens = true
+                tokens += TokenCounts(input: input - cached, output: LogLineParser.int(item["output_tokens"]), cacheRead: cached)
             }
         }
     }

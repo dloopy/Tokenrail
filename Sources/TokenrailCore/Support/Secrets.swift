@@ -41,6 +41,9 @@ public enum SecretKey: String, CaseIterable, Sendable {
 }
 
 public protocol SecretStore: Sendable {
+    /// How a stored key is shown, or `nil` when there is none. Never needs
+    /// the key itself, so it can't cause a Keychain prompt.
+    func hint(_ key: SecretKey) -> String?
     func read(_ key: SecretKey) throws -> String?
     func write(_ value: String, for key: SecretKey) throws
     func delete(_ key: SecretKey) throws
@@ -53,6 +56,7 @@ public final class EphemeralSecretStore: SecretStore, @unchecked Sendable {
 
     public init(_ initial: [SecretKey: String] = [:]) { values = initial }
 
+    public func hint(_ key: SecretKey) -> String? { lock.withLock { values[key].map(SecretKey.redacted) } }
     public func read(_ key: SecretKey) throws -> String? { lock.withLock { values[key] } }
     public func write(_ value: String, for key: SecretKey) throws { lock.withLock { values[key] = value } }
     public func delete(_ key: SecretKey) throws { _ = lock.withLock { values.removeValue(forKey: key) } }

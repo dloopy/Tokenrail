@@ -62,9 +62,9 @@ public enum AntigravityQuotaParser {
             let remaining = (quota["remainingFraction"] as? NSNumber)?.doubleValue ?? 0
             let reset = (quota["resetTime"] as? String).flatMap { ISOTimestamp.parse($0) }
             let family = familyName(label)
-            let usage = QuotaUsage(label: family, usedFraction: 1 - remaining, resetsAt: reset)
+            let usage = QuotaUsage(name: family, used: 1 - remaining, resetsAt: reset)
             if let existing = byFamily[family] {
-                if usage.usedFraction > existing.usedFraction { byFamily[family] = usage }
+                if usage.used > existing.used { byFamily[family] = usage }
             } else {
                 byFamily[family] = usage
                 order.append(family)
@@ -330,6 +330,7 @@ enum ProcessInfoReader {
         return arguments
     }
 
+    /// Ports the process accepts IPv4 loopback connections on.
     static func listeningTCPPorts(_ pid: pid_t) -> Set<Int> {
         let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard bytes > 0 else { return [] }
@@ -346,6 +347,10 @@ enum ProcessInfoReader {
             else { continue }
             let tcp = info.psi.soi_proto.pri_tcp
             guard tcp.tcpsi_state == Int32(TSI_S_LISTEN) else { continue }
+            // Must answer on 127.0.0.1: another program can hold the same port
+            // there while this one listens only on ::1 or a network address.
+            let address = UInt32(bigEndian: tcp.tcpsi_ini.insi_laddr.ina_46.i46a_addr4.s_addr)
+            guard Int32(tcp.tcpsi_ini.insi_vflag) & INI_IPV4 != 0, address == INADDR_ANY || address == INADDR_LOOPBACK else { continue }
             let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
             if port > 0 { ports.insert(port) }
         }

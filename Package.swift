@@ -6,7 +6,6 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Tokenrail", targets: ["Tokenrail"]),
-        .library(name: "TokenrailCore", targets: ["TokenrailCore"]),
     ],
     targets: [
         // Vendored Zstandard decoder (BSD), for Codex's compressed session logs.

@@ -6,10 +6,11 @@ design goal is that neither can leak, whether through the app, its files, or its
 ## Secrets
 
 - Admin keys are stored **only in the login Keychain**, and never synced to iCloud. They never go into the settings file, the index, logs, or UI state. The paste
-  field is cleared right after a save.
+  field is cleared once the key is saved.
 - Keys are validated before storage: expected prefix, 24–512 characters, ASCII `[A-Za-z0-9_-]` only.
   This also rules out header injection via CR/LF.
-- The UI only ever shows a redacted form (`sk-ant…3f9a`).
+- The UI only ever shows a redacted form (`sk-ant…3f9a`). That form is also saved as the Keychain item's
+  comment, so showing it doesn't need the key itself.
 - Keys are read from the Keychain right before a request and sent only to the provider that issued
   them, as a header (never in a URL).
 
@@ -31,15 +32,16 @@ design goal is that neither can leak, whether through the app, its files, or its
     self-signed certificate for that host only.
 - Requests use an ephemeral `URLSession`: no cache, cookies or credential storage, TLS 1.2 or later,
   HTTPS enforced, and 20 s / 40 s timeouts.
-- Pagination is capped at 20 pages. API results (including failures) are cached for 10 minutes, so a
-  bad key can't cause request storms.
+- Pagination is capped at 20 pages. API results (including failures) are cached for 10 minutes, or 1 minute
+  when the network was down, so a bad key can't cause request storms.
 - Error messages are fixed strings. Response bodies are never shown or stored.
 
 ## Claude Code status line tap
 
 - Off until you click **Connect** (or run `--claude-statusline install`). It edits only the
   `statusLine.command` entry in `~/.claude/settings.json`: the rest of the file is kept byte for byte, a
-  copy is kept in Tokenrail's private folder until you disconnect, permissions and symlinks are kept, and **Disconnect** restores the original command exactly.
+  copy is kept in Tokenrail's private folder until you disconnect, permissions and symlinks are kept, and **Disconnect** restores the original entry exactly. If the
+  command was edited in the meantime, Tokenrail leaves it alone and says so.
 - Your existing command still runs on the same input, inside a brace group. The tap runs in the
   background, prints nothing, gives up after 3 s, and reads at most 1 MB of stdin.
 - From the payload it keeps only `rate_limits` numbers (used %, reset time). It never stores the model,
@@ -48,13 +50,20 @@ design goal is that neither can leak, whether through the app, its files, or its
 - The path inside the command is single-quoted and refused if it isn't absolute or contains quotes or
   control characters.
 
+## Orca's readings
+
+- If Orca is installed, Tokenrail reads `~/Library/Application Support/orca/orca-usage-readings.json`: percentages
+  and times of your Claude and Codex limits, for the default account on this Mac. It's opened read-only, capped at
+  1 MB, and ignored if anything in it is out of range or in an unknown version. Nothing else of Orca's is read, and
+  Tokenrail never uses Claude Code's or Orca's sign-in.
+
 ## Local data
 
 - Transcripts are opened read-only and memory-mapped. Only numeric usage fields, model ids, timestamps
   and working directories are extracted. Directories become project folder names; the folders themselves are
   never opened. The index also remembers log file paths and each Codex session's directory so it can
   resume reading. Message content is never retained or written anywhere.
-- Symlinks are skipped. Only regular `*.jsonl` files under the two CLI directories are read.
+- Symlinks inside the log folders are skipped (the two folders themselves may be links). Only regular `*.jsonl` and `*.jsonl.zst` files under the two CLI directories are read.
 - Settings and the index live in `~/Library/Application Support/Tokenrail` (directory 0700, files 0600,
   enforced on every write) and are written atomically. A corrupt settings file is moved aside and never partially trusted.
   Every loaded value is sanitised: finite numbers, bounded ranges, unique ids, valid connectors.
@@ -83,6 +92,8 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 - The app isn't sandboxed: it has to read `~/.claude` and `~/.codex`, which the sandbox blocks.
 - Like any app, it can't protect its data from other malware already running as your user.
+- Logs are memory-mapped. If another program cuts a log short in the instant it's being read, macOS stops
+  Tokenrail. No data is lost; open it again.
 - Admin keys are powerful. Add one only if you need billed amounts, and revoke it at the provider if you stop
   using Tokenrail.
 

@@ -12,14 +12,14 @@ struct StatusLineTests {
     """#
 
     @Test func readsTheLimitsAndNothingElse() throws {
-        let now = Date(timeIntervalSince1970: 1_738_400_000)
+        let now = Date(timeIntervalSince1970: 1_738_410_000)
         let limits = try #require(ClaudeStatusLine.limits(fromPayload: Data(Self.payload.utf8), now: now))
         #expect(limits.windows.map(\.windowMinutes) == [300, 10_080, 43_200])
         #expect(limits.windows.map(\.usedPercent) == [23.5, 41.2, 62.8])
         #expect(limits.windows[0].resetsAt == 1_738_425_600)
         #expect(limits.observedAt == now.timeIntervalSince1970)
-        let quotas = limits.quotas(now: now)
-        #expect(quotas.map(\.label) == ["5-hour limit", "Weekly limit", "Monthly limit"])
+        let quotas = limits.quotas(now: now, lastActivity: nil)
+        #expect(quotas.map(\.name) == ["5-hour limit", "Weekly limit", "Monthly spend limit"])
         let encoded = String(decoding: try JSONEncoder().encode(limits), as: UTF8.self)
         #expect(!encoded.contains("secret") && !encoded.contains("opus"))
     }
@@ -28,12 +28,6 @@ struct StatusLineTests {
         #expect(ClaudeStatusLine.limits(fromPayload: Data(#"{"model":{"id":"x"}}"#.utf8)) == nil)
         #expect(ClaudeStatusLine.limits(fromPayload: Data(#"{"rate_limits":{}}"#.utf8)) == nil)
         #expect(ClaudeStatusLine.limits(fromPayload: Data("not json".utf8)) == nil)
-    }
-
-    @Test func staleSnapshotsAreIgnored() {
-        let limits = PlanLimits(observedAt: 0, windows: [], planType: nil)
-        #expect(!limits.isFresh(now: Date(timeIntervalSince1970: 8 * 86_400)))
-        #expect(limits.isFresh(now: Date(timeIntervalSince1970: 6 * 86_400)))
     }
 
     @Test func tapWritesAPrivateFileAndKeepsItWithoutLimits() throws {
@@ -47,7 +41,9 @@ struct StatusLineTests {
             try pipe.fileHandleForWriting.close()
             ClaudeStatusLine.runTap(input: pipe.fileHandleForReading, to: url)
         }
-        try feed(Self.payload)
+        let current = Self.payload
+            .replacingOccurrences(of: "1738425600", with: "\(Int(Date().timeIntervalSince1970) + 3_600)")
+        try feed(current)
         let saved = try #require(ClaudeStatusLine.load(from: url))
         #expect(saved.windows.count == 3)
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
@@ -83,8 +79,11 @@ struct StatusLineTests {
         let line = try #require(object["statusLine"] as? [String: Any])
         #expect(line["refreshInterval"] as? Int == 30)
 
-        // Installing twice changes nothing.
-        #expect(try StatusLineInstaller.install(settings: installed, tapPath: "/x") == installed)
+        // Installing twice changes nothing, unless the app has moved.
+        #expect(try StatusLineInstaller.install(settings: installed, tapPath: "/Applications/Tokenrail.app/Contents/MacOS/Tokenrail") == installed)
+        let moved = try StatusLineInstaller.install(settings: installed, tapPath: "/x")
+        #expect(moved.contains("'/x' --claude-statusline-tap") && !moved.contains("/Applications"))
+        #expect(try StatusLineInstaller.uninstall(settings: moved) == Self.settings)
 
         let restored = try StatusLineInstaller.uninstall(settings: installed)
         #expect(!StatusLineInstaller.isInstalled(settings: restored))
@@ -144,13 +143,14 @@ struct StatusLineTests {
     }
 
     @Test func liveSourceUsesTheTappedLimitsForClaude() async throws {
-        let limits = PlanLimits(observedAt: Date().timeIntervalSince1970, windows: [
-            .init(usedPercent: 23.5, windowMinutes: 300, resetsAt: Date().timeIntervalSince1970 + 3_600),
-            .init(usedPercent: 41.2, windowMinutes: 10_080, resetsAt: Date().timeIntervalSince1970 + 86_400),
-        ], planType: nil)
+        let time = Date().timeIntervalSince1970
+        let limits = PlanLimits(windows: [
+            .init(usedPercent: 23.5, windowMinutes: 300, resetsAt: time + 3_600, observedAt: time),
+            .init(usedPercent: 41.2, windowMinutes: 10_080, resetsAt: time + 86_400, observedAt: time),
+        ])
         let fx = try LogFixture()
         defer { fx.cleanup() }
-        let source = LiveUsageSource(store: fx.store(), secrets: EphemeralSecretStore(), claudeLimits: { limits })
+        let source = LiveUsageSource(store: fx.store(), secrets: EphemeralSecretStore(), limits: LimitSources(claudeTap: { limits }, polled: { _ in nil }))
         var prefs = Preferences()
         prefs.dataMode = .live
         let claude = try #require(prefs.trackers.first { $0.connector == .claudeCodeLogs })
@@ -179,5 +179,60 @@ struct StatusLineFormattingTests {
         let installed = try StatusLineInstaller.install(settings: original, tapPath: "/Applications/Tokenrail.app/Contents/MacOS/Tokenrail")
         #expect(installed.contains("\n    \"type\": \"command\",\n    \"command\": "))
         #expect(try StatusLineInstaller.uninstall(settings: installed) == original)
+    }
+
+    @Test(arguments: [
+        "{}", "{ }\n", "{\n}\n", #"{"a":1}"#, "{\r\n  \"a\": 1\r\n}\r\n",
+        #"{"statusLine":{"command":"x","type":"command","refreshInterval":5},"a":1}"#,
+        "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"x\"\n  }\n}\n",
+        #"{"a": 1, "statusLine" : { "padding": 2, "type":"command", "command":"é \u00e9 'q' }\n# x" } }"#,
+        #"{"statusLine":{"type":"command"},"b":[{}]}"#,
+    ]) func uninstallRestoresTheVeryBytes(original: String) throws {
+        let installed = try StatusLineInstaller.install(settings: original, tapPath: "/T")
+        #expect(StatusLineInstaller.isInstalled(settings: installed))
+        #expect((try? JSONSerialization.jsonObject(with: Data(installed.utf8))) != nil)
+        #expect(Array(try StatusLineInstaller.uninstall(settings: installed).utf8) == Array(original.utf8))
+    }
+
+    @Test func uninstallKeepsLaterChanges() throws {
+        let installed = try StatusLineInstaller.install(settings: #"{"statusLine":{"type":"command","command":"x"}}"#, tapPath: "/T")
+        let edited = installed.replacingOccurrences(of: "\"refreshInterval\": 30", with: "\"refreshInterval\": 5")
+        let restored = try StatusLineInstaller.uninstall(settings: edited)
+        #expect(StatusLineInstaller.statusLineCommand(in: restored) == "x")
+        #expect(restored.contains("\"refreshInterval\": 5"))
+    }
+
+    @Test func uninstallUndoesVersion1_1() throws {
+        let command = "i=$(cat); printf '%s' \"$i\" | '/T' --claude-statusline-tap >/dev/null 2>&1 &\nprintf '%s' \"$i\" | {\nmine\n}\n# tokenrail:statusline-tap v1"
+        let settings = String(decoding: try JSONSerialization.data(withJSONObject: ["statusLine": ["type": "command", "command": command]]), as: UTF8.self)
+        #expect(StatusLineInstaller.statusLineCommand(in: try StatusLineInstaller.uninstall(settings: settings)) == "mine")
+    }
+
+    @Test func anEditedCommandIsNeverSilentlyKept() throws {
+        let installed = try StatusLineInstaller.install(settings: "{}", tapPath: "/T")
+        let edited = installed.replacingOccurrences(of: "(no previous status line)", with: "(no previous status line)\\necho hi")
+        #expect(throws: StatusLineInstaller.Failure.editedCommand) { try StatusLineInstaller.uninstall(settings: edited) }
+    }
+
+    @Test func applyKeepsPermissionsAndNoticesAMissingApp() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "sl-\(UUID().uuidString)")
+        let support = dir.appending(path: "support"), settings = dir.appending(path: "settings.json")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("{\"a\": 1}".utf8).write(to: settings)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: settings.path)
+
+        try StatusLineInstaller.apply(install: true, tapPath: "/usr/bin/true", settingsURL: settings, support: support)
+        #expect(StatusLineInstaller.isWorking(settingsURL: settings))
+        #expect((try FileManager.default.attributesOfItem(atPath: settings.path)[.posixPermissions] as? NSNumber)?.intValue == 0o640)
+        try StatusLineInstaller.apply(install: true, tapPath: "/gone/Tokenrail", settingsURL: settings, support: support)
+        #expect(!StatusLineInstaller.isWorking(settingsURL: settings))
+
+        let limits = ClaudeStatusLine.limitsURL(support: support)
+        ClaudeStatusLine.record(payload: Data(#"{"rate_limits":{"five_hour":{"used_percentage":5}}}"#.utf8), to: limits)
+        #expect(ClaudeStatusLine.load(from: limits) != nil)
+        try StatusLineInstaller.apply(install: false, tapPath: "/T", settingsURL: settings, support: support)
+        #expect(try String(contentsOf: settings, encoding: .utf8) == "{\"a\": 1}")
+        #expect(ClaudeStatusLine.load(from: limits) == nil) // no one updates them any more
     }
 }

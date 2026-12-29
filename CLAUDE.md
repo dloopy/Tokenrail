@@ -34,14 +34,19 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 - `screencapture` from the terminal returns black without Screen Recording permission. Use `--snapshot`.
 - Ad-hoc re-signing changes the code signature, so macOS re-prompts for Keychain access after each rebuild.
 - Claude Code logs repeat usage per streamed block: always dedupe by `message.id|requestId`.
+- A plan limit is only as fresh as its last report. Never show one without its `certainty` (`percentText`, not
+  `Format.percent(used)`), and never treat `.unknown` as 0%.
+- Orca runs Claude Code headless, so the status line tap stays silent there. `OrcaReadings` covers it, from an
+  undocumented file: anything unexpected must be ignored, not guessed.
+- Labels for numbers come from `AppModel.shown`, not `settings`, which may be ahead of them.
 - Codex `cached_input_tokens` ⊂ `input_tokens`. Anthropic analytics `amount` is in **cents**, OpenAI's in dollars.
 - Antigravity reports **quota fractions, not money or tokens**, and proto3 JSON drops zeros: a missing
   `remainingFraction` next to a `resetTime` means 0 left. Quota readings stay out of money totals.
-- The card's height comes from `DetailCard.height(for:)` (rows + context line); `RailLayout.cardHeight` follows it.
+- The card's height comes from `DetailCard.height(for:shown:)` (rows + context line); `RailLayout.cardHeight` follows it.
 - Codex writes `*.jsonl.zst` now (decoded via vendored `CZstd`). Its `rate_limits` ride on token_count
   refreshes that repeat totals: parse limits before the dedupe check.
 - Live budgets default to the typical active day (`autoBudget`). Only fixed budgets turn a ring "over".
-- Changing what `LogUsageStore` indexes means bumping `State.version` (rebuilds from logs, ~20 s).
+- Changing what `LogUsageStore` indexes means bumping `State.version` (rebuilds from logs, 20 s to 2 min).
 - Never stat project folders to name them: it triggers a Documents permission prompt. `ProjectNaming` is text-only.
 - `URLSession` repeats custom headers across redirects. Every session needs a `RedirectRefuser` delegate.
 - `SecureFile.write` forces its folder to 0700: only for Tokenrail's own folder. Elsewhere use `SecureFile.replace`.

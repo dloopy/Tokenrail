@@ -55,9 +55,7 @@ struct SidebarView: View {
                 let rect = layout.cardRect(cardIndex)
                 DetailCard(
                     reading: readings[cardIndex],
-                    currency: model.settings.currency.code,
-                    period: model.settings.period,
-                    isLive: model.settings.dataMode == .live,
+                    shown: model.shown,
                     isPinned: model.settings.pinnedTrackerID == readings[cardIndex].id,
                     onPin: { model.togglePin(readings[cardIndex].id) },
                     onCyclePeriod: { model.cyclePeriod() }
@@ -76,7 +74,7 @@ struct SidebarView: View {
             GearButton(isOpen: model.isSettingsOpen) {
                 if model.isSettingsOpen { model.closeSettings() } else { model.openSettings() }
             }
-            .position(layout.gearCentre)
+            .position(layout.gearCentre(withCardAt: cardIndex))
             .scaleEffect(expanded || model.isSettingsOpen ? 1 : 0.3, anchor: .trailing)
             .opacity(expanded || model.isSettingsOpen ? 1 : 0)
             .animation(morph.delay(expanded ? 0.06 : 0), value: expanded || model.isSettingsOpen)
@@ -109,10 +107,10 @@ struct SidebarView: View {
         let cell = layout.cellRect(index)
 
         Group {
-            UsageRing(reading: reading, isActive: isActive, isRevealed: expanded, revealDelay: delay + 0.1)
+            UsageRing(reading: reading, isActive: isActive, isHovered: model.hoveredID == reading.id, isRevealed: expanded, revealDelay: delay + 0.1)
                 .position(layout.ringCentre(index))
 
-            RingLabel(reading: reading, display: model.settings.ringDisplay, currency: model.settings.currency.code, isActive: isActive)
+            RingLabel(reading: reading, display: model.settings.ringDisplay, currency: model.shown.currency.code, isActive: isActive)
                 .position(layout.labelCentre(index))
         }
         .opacity(expanded ? 1 : 0)
@@ -135,8 +133,14 @@ struct SidebarView: View {
     }
 
     private func accessibilityLabel(for reading: TrackerReading) -> String {
-        let code = model.settings.currency.code
+        let code = model.shown.currency.code
         switch reading.state {
+        case .ready where reading.isQuota, .loading where reading.hasLevel:
+            let limits = reading.quotas.map { quota in
+                quota.isKnown ? "\(quota.name) \(quota.certainty == .atLeast ? "at least " : "")\(Format.percent(quota.used)) used" : "\(quota.name) unknown"
+            }
+            let money = reading.hasCost && reading.state == .ready ? ["\(Format.money(reading.spent, currency: code)) at API prices"] : []
+            return ([reading.title] + limits + money).joined(separator: ", ")
         case .ready:
             return "\(reading.title), \(Format.percent(reading.fraction)) of budget used, "
                 + "\(Format.money(reading.spent, currency: code)) spent, \(Format.money(reading.left, currency: code)) left"
@@ -152,8 +156,11 @@ struct SidebarView: View {
             .onChanged { value in
                 model.isDragging = true
                 let travel = max(layout.panelSize.height, 1)
-                let start = model.settings.railPosition
-                model.dragPosition = min(max(start + Double(value.translation.height / travel), 0), 1)
+                // From where the rail is, which can differ from a position
+                // saved on a taller screen or with fewer rings.
+                let range = layout.positionRange
+                let start = min(max(model.settings.railPosition, range.lowerBound), range.upperBound)
+                model.dragPosition = min(max(start + Double(value.translation.height / travel), range.lowerBound), range.upperBound)
             }
             .onEnded { _ in
                 model.commitDrag(model.dragPosition ?? model.settings.railPosition)
@@ -166,7 +173,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func peekMeters(_ layout: RailLayout, readings: [TrackerReading], visible: Bool) -> some View {
         ForEach(Array(readings.enumerated()), id: \.element.id) { index, reading in
-            let fraction = reading.state == .ready ? min(max(reading.fraction, 0), 1) : 0
+            let fraction = reading.hasLevel ? min(max(reading.fraction, 0), 1) : 0
             Capsule()
                 .fill(LinearGradient(colors: reading.accent.colors.reversed(), startPoint: .top, endPoint: .bottom))
                 .frame(width: 2.5, height: 8 + 30 * fraction)
@@ -174,7 +181,7 @@ struct SidebarView: View {
                 .position(x: layout.edgeX - RailLayout.peekWidth / 2 - 0.5, y: layout.ringCentre(index).y)
                 .opacity(visible ? 1 : 0)
                 .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion).delay(visible ? 0.12 : 0), value: visible)
-                .animation(Theme.ringFill, value: fraction)
+                .animation(Theme.animation(Theme.ringFill, reduceMotion: reduceMotion), value: fraction)
                 .allowsHitTesting(false)
         }
     }
@@ -211,12 +218,12 @@ struct RingLabel: View {
 
     private var primary: String {
         switch reading.state {
-        case .loading: return "…"
+        case .loading: return reading.bindingQuota?.percentText ?? "…"
         case .failed: return "—"
         case .ready: break
         }
         // Quotas have no money or token figures: always show the share used.
-        if reading.isQuota { return Format.percent(reading.fraction) }
+        if reading.isQuota { return reading.bindingQuota?.percentText ?? "—" }
         switch display {
         case .percent: return Format.percent(reading.fraction)
         case .moneyAndPercent: return Format.money(reading.spent, currency: currency)
@@ -268,9 +275,12 @@ struct GearButton: View {
 
 struct PressScaleStyle: ButtonStyle {
     var scale: CGFloat = 0.93
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+            .animation(Theme.animation(Theme.press, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

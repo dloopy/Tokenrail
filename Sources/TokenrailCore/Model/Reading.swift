@@ -25,25 +25,8 @@ public struct ProjectLine: Identifiable, Equatable, Sendable {
     public var spent: Double
     /// Share of all spend that has a project, 0 … 1.
     public var share: Double
-}
-
-/// One model's plan quota, for quota-metered trackers.
-public struct QuotaLine: Identifiable, Equatable, Sendable {
-    public var id: String { name }
-    public var name: String
-    /// 0 … 1 of the allowance used.
-    public var used: Double
-    public var resetsAt: Date?
-    public var windowMinutes: Int?
-    public var observedAt: Date?
-
-    public init(name: String, used: Double, resetsAt: Date?, windowMinutes: Int? = nil, observedAt: Date? = nil) {
-        self.windowMinutes = windowMinutes
-        self.observedAt = observedAt
-        self.name = name
-        self.used = used
-        self.resetsAt = resetsAt
-    }
+    /// Stands for all the smaller ones.
+    public var isRest = false
 }
 
 /// Everything the UI needs to draw one ring and its detail card, already in
@@ -71,9 +54,9 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     public var models: [ModelLine] = []
     /// Spend per project folder. Shares are filled in by `ReadingBuilder.projects`.
     public var projects: [ProjectLine] = []
-    /// Plan limits or quotas. Non-empty means the ring shows the tightest
-    /// one, since that's what actually stops you; money stays in the card.
-    public var quotas: [QuotaLine] = []
+    /// Plan limits or quotas. The ring shows the tightest known one, since
+    /// that's what actually stops you; money stays in the card.
+    public var quotas: [QuotaUsage] = []
     /// `false` when the source reports no money at all (Antigravity).
     public var hasCost: Bool = true
     /// What `budget` is: a number you set, or your typical day.
@@ -85,10 +68,21 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
         case typicalDay
     }
 
-    public var isQuota: Bool { !quotas.isEmpty }
+    /// The known quota closest to running out: it decides the ring.
+    public var bindingQuota: QuotaUsage? { quotas.filter(\.isKnown).max { $0.used < $1.used } }
 
-    /// The quota closest to running out: it decides the ring.
-    public var bindingQuota: QuotaLine? { quotas.max { $0.used < $1.used } }
+    /// There's something to show on the ring: everything has loaded, or at
+    /// least a limit has.
+    public var hasLevel: Bool {
+        switch state {
+        case .ready: true
+        case .loading: bindingQuota != nil
+        case .failed: false
+        }
+    }
+
+    /// The ring shows a quota rather than money.
+    public var isQuota: Bool { bindingQuota != nil || !hasCost }
 
     /// Spend relative to the budget. May exceed 1.
     public var budgetFraction: Double {
@@ -127,6 +121,11 @@ public enum ReadingBuilder {
                 spent: 0, budget: budget, tokens: .zero, hasTokenCounts: true, series: [],
                 sourceLabel: "", isEstimate: true, state: .loading(progress: nil)
             )
+            if settings.dataMode == .live, let name = tracker.connector.sourceName {
+                // One ring covers every model the source reports; the card
+                // lists them.
+                reading.title = name
+            }
             switch outcomes[tracker.id] {
             case .sample(let sample):
                 reading.spent = currency.fromUSD(sample.costUSD)
@@ -136,12 +135,7 @@ public enum ReadingBuilder {
                 reading.sourceLabel = sample.sourceLabel
                 reading.isEstimate = sample.isEstimate
                 reading.state = .ready
-                if settings.dataMode == .live, let name = tracker.connector.sourceName {
-                    // One ring covers every model the source reports; the
-                    // card lists them.
-                    reading.title = name
-                }
-                reading.quotas = sample.quotas.map { QuotaLine(name: $0.label, used: $0.usedFraction, resetsAt: $0.resetsAt, windowMinutes: $0.windowMinutes, observedAt: $0.observedAt) }
+                reading.quotas = sample.quotas
                 if !sample.hasCost {
                     reading.hasCost = false
                     reading.budget = 0
@@ -157,8 +151,9 @@ public enum ReadingBuilder {
             case .failure(let error):
                 reading.state = .failed(error.message)
                 reading.sourceLabel = error.message
-            case .loading(let progress):
+            case .loading(let progress, let quotas):
                 reading.state = .loading(progress: progress)
+                reading.quotas = quotas
             case nil:
                 break
             }
@@ -181,20 +176,27 @@ public enum ReadingBuilder {
         return merged.values.sorted { $0.spent != $1.spent ? $0.spent > $1.spent : $0.name < $1.name }
     }
 
-    /// Spend per project across all readings, largest first.
-    public static func projects(_ readings: [TrackerReading]) -> [ProjectLine] {
+    /// Spend per project across all readings, largest first. The tail beyond
+    /// `limit` lines is folded into "N more".
+    public static func projects(_ readings: [TrackerReading], limit: Int = .max) -> [ProjectLine] {
         var spent: [String: Double] = [:]
         for project in readings.flatMap(\.projects) { spent[project.name, default: 0] += project.spent }
         let total = spent.values.reduce(0, +)
         guard total > 0 else { return [] }
-        return spent.filter { $0.value > 0 }
+        let lines = spent.filter { $0.value > 0 }
             .map { ProjectLine(name: $0.key, spent: $0.value, share: $0.value / total) }
             .sorted { $0.spent != $1.spent ? $0.spent > $1.spent : $0.name < $1.name }
+        guard lines.count > limit else { return lines }
+        let rest = lines[limit...]
+        return lines[..<limit] + [ProjectLine(
+            name: "\(rest.count) more", spent: rest.reduce(0) { $0 + $1.spent }, share: rest.reduce(0) { $0 + $1.share }, isRest: true
+        )]
     }
 
-    /// Money totals. Sources without money figures are left out.
+    /// Money totals. Sources without money figures, or without any figures
+    /// yet, are left out.
     public static func totals(_ readings: [TrackerReading]) -> ReadingTotals {
-        let readings = readings.filter(\.hasCost)
+        let readings = readings.filter { $0.hasCost && $0.state == .ready }
         let spent = readings.reduce(0) { $0 + $1.spent }
         let budget = readings.reduce(0) { $0 + $1.budget }
         let left = readings.reduce(0) { $0 + $1.left }

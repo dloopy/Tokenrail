@@ -1,15 +1,23 @@
 import Foundation
 
-/// Hour × model × project token aggregate. The persisted index holds only these, so
-/// no transcript content is ever written to disk by this app.
+/// Quarter-hour × model × project token aggregate. The persisted index holds
+/// only these, so no transcript content is ever written to disk by this app.
 public struct UsageBucket: Codable, Hashable, Sendable {
+    /// Every time zone's midnight falls on a quarter of an hour, so days
+    /// always split between two buckets, never inside one.
+    static let length = 900.0
+
     public var kind: LogKind
-    /// Hours since 1970-01-01T00:00Z.
-    public var hour: Int32
+    /// Quarter hours since 1970-01-01T00:00Z.
+    public var quarter: Int32
+    /// Model id, marked by `PriceBook.pricedID` if its requests cost more.
     public var model: String
     public var tokens: TokenCounts
     /// Name of the project folder, when the log says where it ran.
     public var project: String? = nil
+
+    static func quarter(at seconds: Double) -> Int32 { Int32(clamping: Int64(floor(min(max(seconds, 0), 4e9) / length))) }
+    var start: Date { Date(timeIntervalSince1970: Double(quarter) * Self.length) }
 }
 
 /// Incremental, crash-safe index over local CLI transcripts.
@@ -30,7 +38,7 @@ public actor LogUsageStore {
 
     struct Key: Hashable, Codable {
         var kind: LogKind
-        var hour: Int32
+        var quarter: Int32
         var model: String
         var project: String?
     }
@@ -45,16 +53,19 @@ public actor LogUsageStore {
         var sourceSize: UInt64?
     }
 
-    struct State: Codable {
-        /// 2 added projects.
-        static let version = 2
+    struct State: Codable, Equatable {
+        /// 2 added projects. 3 changed to quarter hours, priced model ids,
+        /// Codex event identities and the last activity.
+        static let version = 3
         var version = State.version
         var cursors: [String: Cursor] = [:]
         var buckets: [Key: TokenCounts] = [:]
-        /// FNV-1a hash of dedupe key → hour, so old entries can be pruned.
+        /// FNV-1a hash of dedupe key → quarter, so old entries can be pruned.
         var seen: [UInt64: Int32] = [:]
+        /// When each tool last used tokens, seconds since 1970.
+        var lastActivity: [String: Double] = [:]
 
-        enum CodingKeys: String, CodingKey { case version, cursors, buckets, seenKeys, seenHours }
+        enum CodingKeys: String, CodingKey { case version, cursors, buckets, seenKeys, seenQuarters, lastActivity }
 
         init() {}
 
@@ -63,19 +74,21 @@ public actor LogUsageStore {
             version = try c.decode(Int.self, forKey: .version)
             cursors = try c.decode([String: Cursor].self, forKey: .cursors)
             let list = try c.decode([UsageBucket].self, forKey: .buckets)
-            buckets = Dictionary(list.map { (Key(kind: $0.kind, hour: $0.hour, model: $0.model, project: $0.project), $0.tokens) }, uniquingKeysWith: +)
+            buckets = Dictionary(list.map { (Key(kind: $0.kind, quarter: $0.quarter, model: $0.model, project: $0.project), $0.tokens) }, uniquingKeysWith: +)
             let keys = try c.decode([UInt64].self, forKey: .seenKeys)
-            let hours = try c.decode([Int32].self, forKey: .seenHours)
-            seen = Dictionary(zip(keys, hours), uniquingKeysWith: max)
+            let quarters = try c.decode([Int32].self, forKey: .seenQuarters)
+            seen = Dictionary(zip(keys, quarters), uniquingKeysWith: max)
+            lastActivity = try c.decode([String: Double].self, forKey: .lastActivity)
         }
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(version, forKey: .version)
             try c.encode(cursors, forKey: .cursors)
-            try c.encode(buckets.map { UsageBucket(kind: $0.key.kind, hour: $0.key.hour, model: $0.key.model, tokens: $0.value, project: $0.key.project) }, forKey: .buckets)
+            try c.encode(buckets.map { UsageBucket(kind: $0.key.kind, quarter: $0.key.quarter, model: $0.key.model, tokens: $0.value, project: $0.key.project) }, forKey: .buckets)
             try c.encode(Array(seen.keys), forKey: .seenKeys)
-            try c.encode(Array(seen.values), forKey: .seenHours)
+            try c.encode(Array(seen.values), forKey: .seenQuarters)
+            try c.encode(lastActivity, forKey: .lastActivity)
         }
     }
 
@@ -85,13 +98,31 @@ public actor LogUsageStore {
     private var state = State()
     private var loaded = false
     private var running: Task<Void, Never>?
+    private let listeners = Listeners()
+
+    /// Everyone waiting for the scan hears how far it is, also those who
+    /// joined halfway.
+    private final class Listeners: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [@Sendable (Progress) -> Void] = []
+        func add(_ listener: @escaping @Sendable (Progress) -> Void) { lock.withLock { all.append(listener) } }
+        func removeAll() { lock.withLock { all.removeAll() } }
+        func tell(_ progress: Progress) { for listener in lock.withLock({ all }) { listener(progress) } }
+    }
+
+    /// There are numbers to show: a saved index was loaded or a scan is done.
+    public private(set) var hasIndex = false
+    /// The logs have been read since launch, so nothing recent is missing.
+    private var hasScanned = false
 
     /// - Parameters:
     ///   - roots: Directory to scan per log kind. Missing directories are fine.
     ///   - indexURL: Where to persist the aggregate index; `nil` keeps it in memory.
     ///   - windowDays: How much history to keep (the longest period is 30 days).
     public init(roots: [LogKind: URL], indexURL: URL?, windowDays: Int = 32) {
-        self.roots = roots
+        // Some people keep `~/.claude` in a dotfiles folder. Links inside the
+        // roots are still skipped.
+        self.roots = roots.mapValues { $0.resolvingSymlinksInPath() }
         self.indexURL = indexURL
         self.windowDays = windowDays
     }
@@ -109,11 +140,17 @@ public actor LogUsageStore {
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
     }
 
-    public var hasIndexed: Bool { !state.cursors.isEmpty }
+    /// When `kind` last used tokens on this Mac. Until the logs have been read
+    /// it may have been a moment ago, so that's the answer.
+    public func lastActivity(kind: LogKind, now: Date) -> Date? {
+        guard hasScanned else { return now }
+        return state.lastActivity[kind.rawValue].map(Date.init(timeIntervalSince1970:))
+    }
 
     /// Scans for new data. Concurrent callers share one in-flight scan.
     public func refresh(now: Date = Date(), progress: (@Sendable (Progress) -> Void)? = nil) async {
-        if !loaded { loadFromDisk() }
+        load()
+        if let progress { listeners.add(progress) }
         if let running {
             await running.value
             return
@@ -121,9 +158,10 @@ public actor LogUsageStore {
         let snapshot = state
         let roots = roots
         let since = now.timeIntervalSince1970 - Double(windowDays) * 86_400
+        let listeners = listeners
         let task = Task.detached(priority: .utility) { () -> State in
             var working = snapshot
-            Scanner.scan(roots: roots, since: since, state: &working, progress: progress)
+            Scanner.scan(roots: roots, since: since, state: &working, progress: { listeners.tell($0) })
             Scanner.prune(&working, since: since)
             return working
         }
@@ -135,38 +173,46 @@ public actor LogUsageStore {
     }
 
     private func finish(with result: State) {
+        let changed = state != result
         state = result
         running = nil
-        saveToDisk()
+        listeners.removeAll()
+        hasIndex = true
+        hasScanned = true
+        if changed { saveToDisk() }
     }
 
-    /// Newest plan-limit snapshot across indexed files of `kind`.
+    /// Latest plan limits across indexed files of `kind`.
     public func planLimits(kind: LogKind) -> PlanLimits? {
         let prefix = "\(kind.rawValue):"
-        return state.cursors.lazy.filter { $0.key.hasPrefix(prefix) }
-            .compactMap { $0.value.codex?.limits }
-            .max { $0.observedAt < $1.observedAt }
+        let found = state.cursors.filter { $0.key.hasPrefix(prefix) }.compactMap { $0.value.codex?.limits }
+            .sorted { $0.observedAt ?? 0 < $1.observedAt ?? 0 }
+        return found.dropFirst().reduce(found.first) { $0?.merging($1) }
     }
 
-    /// Aggregated buckets of `kind` whose hour overlaps `interval`.
+    /// Aggregated buckets of `kind` that overlap `interval`.
     public func buckets(kind: LogKind, in interval: DateInterval) -> [UsageBucket] {
-        let first = Int32(floor(interval.start.timeIntervalSince1970 / 3_600))
-        let last = Int32(floor(interval.end.timeIntervalSince1970 / 3_600))
+        let first = UsageBucket.quarter(at: interval.start.timeIntervalSince1970)
+        let last = UsageBucket.quarter(at: interval.end.timeIntervalSince1970)
         return state.buckets.compactMap { key, tokens in
-            guard key.kind == kind, key.hour >= first, key.hour <= last else { return nil }
-            return UsageBucket(kind: key.kind, hour: key.hour, model: key.model, tokens: tokens, project: key.project)
+            guard key.kind == kind, key.quarter >= first, key.quarter <= last else { return nil }
+            return UsageBucket(kind: key.kind, quarter: key.quarter, model: key.model, tokens: tokens, project: key.project)
         }
     }
 
     // MARK: Persistence
 
-    private func loadFromDisk() {
+    /// Loads the saved index, once. Enough to show the numbers from last time
+    /// while the first scan runs.
+    public func load() {
+        guard !loaded else { return }
         loaded = true
         guard let indexURL, let data = try? Data(contentsOf: indexURL) else { return }
         guard let decoded = try? PropertyListDecoder().decode(State.self, from: data),
               decoded.version == State.version
         else { return } // Unreadable or old index: rebuild from scratch.
         state = decoded
+        hasIndex = true
     }
 
     private func saveToDisk() {
@@ -187,6 +233,8 @@ public actor LogUsageStore {
 extension LogUsageStore {
     enum Scanner {
         static let seekThreshold: UInt64 = 8 << 20
+        /// Decoded logs live in memory, up to 1 GiB each: a few at a time.
+        private static let decoding = DispatchSemaphore(value: 2)
 
         struct Job {
             var kind: LogKind
@@ -324,13 +372,19 @@ extension LogUsageStore {
             guard let mapped = try? Data(contentsOf: job.url, options: [.alwaysMapped]) else { return [] }
             let data: Data
             if job.isCompressed {
+                decoding.wait()
+                defer { decoding.signal() }
+                // Set even if decoding fails, so a damaged file isn't tried
+                // again every minute, only when it changes.
+                cursor.sourceSize = job.size
                 guard let decoded = try? mapped.withUnsafeBytes({ try Zstd.decompress($0) }) else { return [] }
                 data = decoded
-                cursor.sourceSize = job.size
             } else {
                 data = mapped
             }
             var found: [LogUsageEvent] = []
+            /// Streamed messages repeat; the last line has the full output.
+            var indexByKey: [String: Int] = [:]
             let markers = job.kind.markers
             var codexState = cursor.codex ?? CodexFileState()
 
@@ -357,7 +411,14 @@ extension LogUsageStore {
                             case .claudeCode: LogLineParser.parseClaudeCode(bytes)
                             case .codex: LogLineParser.parseCodex(bytes, state: &codexState)
                             }
-                            if let event, event.timestamp >= since { found.append(event) }
+                            if let event, event.timestamp >= since {
+                                if let key = event.dedupeKey, let earlier = indexByKey[key] {
+                                    if event.tokens.output > found[earlier].tokens.output { found[earlier].tokens = event.tokens }
+                                } else {
+                                    if let key = event.dedupeKey { indexByKey[key] = found.count }
+                                    found.append(event)
+                                }
+                            }
                         }
                     }
                     position = lineEnd + 1
@@ -401,18 +462,19 @@ extension LogUsageStore {
         }
 
         static func record(_ event: LogUsageEvent, kind: LogKind, project: String?, state: inout State) {
-            let hour = Int32(floor(event.timestamp / 3_600))
+            let quarter = UsageBucket.quarter(at: event.timestamp)
+            state.lastActivity[kind.rawValue] = max(state.lastActivity[kind.rawValue] ?? 0, event.timestamp)
             if let key = event.dedupeKey {
                 let hash = fnv1a(key)
                 guard state.seen[hash] == nil else { return }
-                state.seen[hash] = hour
+                state.seen[hash] = quarter
             }
-            state.buckets[Key(kind: kind, hour: hour, model: event.model, project: project), default: .zero] += event.tokens
+            state.buckets[Key(kind: kind, quarter: quarter, model: event.model, project: project), default: .zero] += event.tokens
         }
 
         static func prune(_ state: inout State, since: Double) {
-            let cutoff = Int32(floor(since / 3_600))
-            state.buckets = state.buckets.filter { $0.key.hour >= cutoff }
+            let cutoff = UsageBucket.quarter(at: since)
+            state.buckets = state.buckets.filter { $0.key.quarter >= cutoff }
             state.seen = state.seen.filter { $0.value >= cutoff }
         }
 

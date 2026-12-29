@@ -94,7 +94,7 @@ final class EdgeController {
         observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.reposition()
-                self?.model.refresh(force: true)
+                self?.model.reload()
             }
         })
         observers.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -113,7 +113,7 @@ final class EdgeController {
         panel.setFrame(frame, display: true)
     }
 
-    /// Called on every pointer event and on a 60 Hz poll while open.
+    /// Called on every pointer event and on a 30 Hz poll while open.
     func track() {
         let mouse = NSEvent.mouseLocation
         let frame = panel.frame
@@ -152,14 +152,14 @@ final class EdgeController {
 
     private func interactiveRects(_ layout: RailLayout) -> [CGRect] {
         if model.isSettingsOpen {
-            return [layout.settingsRect.insetBy(dx: -4, dy: -4), layout.gearRect.insetBy(dx: -6, dy: -6)]
+            return [layout.settingsRect.insetBy(dx: -4, dy: -4), layout.gearRect().insetBy(dx: -6, dy: -6)]
         }
         guard model.isExpanded else { return [] }
         let span = layout.railSpan(withCardAt: model.activeCardIndex)
         var rail = layout.railRect()
         rail.origin.y = span.top - RailLayout.edgeFillet
         rail.size.height = span.bottom - span.top + RailLayout.edgeFillet * 2
-        var rects = [rail.insetBy(dx: -10, dy: 0), layout.gearRect.insetBy(dx: -8, dy: -8)]
+        var rects = [rail.insetBy(dx: -10, dy: 0), layout.gearRect(withCardAt: model.activeCardIndex).insetBy(dx: -8, dy: -8)]
         if let index = model.activeCardIndex { rects.append(layout.cardRect(index).insetBy(dx: -8, dy: -4)) }
         return rects
     }
@@ -222,6 +222,14 @@ final class EdgeController {
         panel.ignoresMouseEvents = false
         panel.makeKey()
         updatePolling()
+    }
+
+    /// Gives typing back to the app underneath. AppKit only does that when the
+    /// key window leaves the screen.
+    func settingsDidClose() {
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
     }
 }
 

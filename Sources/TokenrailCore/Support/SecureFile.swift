@@ -34,11 +34,28 @@ public enum SecureFile {
         }
     }
 
+    /// Reads a small regular file of the current user. `nil` for anything
+    /// else: links, pipes, other owners' files, or more than `limit` bytes.
+    static func read(_ url: URL, limit: Int) -> Data? {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_size <= limit, let data = try? handle.read(upToCount: limit + 1), data.count <= limit
+        else { return nil }
+        return data
+    }
+
+    /// `~/Library/Application Support`.
+    static func applicationSupport() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support")
+    }
+
     /// `~/Library/Application Support/Tokenrail`.
     public static func supportDirectory() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support")
-        return base.appending(path: "Tokenrail", directoryHint: .isDirectory)
+        applicationSupport().appending(path: "Tokenrail", directoryHint: .isDirectory)
     }
 }
 

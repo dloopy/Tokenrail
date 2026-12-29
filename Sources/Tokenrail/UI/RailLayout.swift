@@ -41,16 +41,26 @@ struct RailLayout: Equatable {
         return rows == 0 ? cardBaseHeight : cardBaseHeight + cardRowsGap + CGFloat(rows) * cardRowHeight
     }
 
-
     var edgeX: CGFloat { panelSize.width }
     var railHeight: CGFloat { Self.paddingTop + CGFloat(max(count, 1)) * Self.cellHeight + Self.paddingBottom }
     private var blockHeight: CGFloat { railHeight + Self.gearGap + Self.gearDiameter }
 
-    var railTop: CGFloat {
+    private var railTopRange: ClosedRange<CGFloat> {
         let minTop = Self.edgeFillet + Self.margin + 52 // room for the card stretch
-        let maxTop = max(minTop, panelSize.height - blockHeight - Self.margin)
-        let centre = CGFloat(position) * panelSize.height
-        return min(max(centre - blockHeight / 2, minTop), maxTop)
+        return minTop...max(minTop, panelSize.height - blockHeight - Self.margin)
+    }
+
+    var railTop: CGFloat {
+        let top = CGFloat(position) * panelSize.height - blockHeight / 2
+        return min(max(top, railTopRange.lowerBound), railTopRange.upperBound)
+    }
+
+    /// Positions that move the rail. Dragging stays within them, or it would
+    /// do nothing until the pointer had come all the way back.
+    var positionRange: ClosedRange<Double> {
+        let height = max(panelSize.height, 1)
+        func position(_ top: CGFloat) -> Double { min(max(Double((top + blockHeight / 2) / height), 0), 1) }
+        return position(railTopRange.lowerBound)...position(railTopRange.upperBound)
     }
 
     var railBottom: CGFloat { railTop + railHeight }
@@ -76,14 +86,19 @@ struct RailLayout: Equatable {
         return CGRect(x: edgeX - Self.railWidth, y: top, width: Self.railWidth, height: Self.cellHeight)
     }
 
+    /// How far the slab may stretch below the rail: up to the gear.
+    private static let bottomStretch: CGFloat = 19
+
     /// Vertical centre of the detail card for ring `index`. A card taller
     /// than the reference grows away from the nearer end of the rail (down
-    /// from the top ring, up from the bottom one) so it never runs into the
-    /// panel edge or the gear.
+    /// from the top ring, up from the bottom one). On a rail too short for
+    /// that it moves up to clear the gear, as far as the panel allows.
     func cardCentreY(_ index: Int) -> CGFloat {
         let extra = cardHeight - Self.cardBaseHeight
         let t = count > 1 ? CGFloat(min(max(index, 0), count - 1)) / CGFloat(count - 1) : 0
-        return ringCentre(index).y + 8 + extra / 2 * (1 - 2 * t)
+        let preferred = ringCentre(index).y + 8 + extra / 2 * (1 - 2 * t)
+        let reach = cardHeight / 2 + Self.corner + Self.cardFillet
+        return max(min(preferred, railBottom + Self.bottomStretch - reach), Self.edgeFillet + Self.margin + reach)
     }
 
     /// Rail span while ring `index`'s card is out. Near the ends the slab
@@ -105,13 +120,17 @@ struct RailLayout: Equatable {
         )
     }
 
-    var gearCentre: CGPoint {
-        CGPoint(x: railCentreX, y: railBottom + Self.gearGap + Self.gearDiameter / 2)
+    /// Below the rail. If a card still has to stretch the slab past the gear,
+    /// the gear makes way.
+    func gearCentre(withCardAt index: Int? = nil) -> CGPoint {
+        let bottom = max(railBottom, railSpan(withCardAt: index).bottom - Self.bottomStretch)
+        return CGPoint(x: railCentreX, y: bottom + Self.gearGap + Self.gearDiameter / 2)
     }
 
-    var gearRect: CGRect {
-        CGRect(
-            x: gearCentre.x - Self.gearDiameter / 2, y: gearCentre.y - Self.gearDiameter / 2,
+    func gearRect(withCardAt index: Int? = nil) -> CGRect {
+        let centre = gearCentre(withCardAt: index)
+        return CGRect(
+            x: centre.x - Self.gearDiameter / 2, y: centre.y - Self.gearDiameter / 2,
             width: Self.gearDiameter, height: Self.gearDiameter
         )
     }
@@ -121,7 +140,7 @@ struct RailLayout: Equatable {
     var settingsRect: CGRect {
         let size = Self.settingsSize
         let maxX = edgeX - 22
-        var maxY = gearCentre.y + 6
+        var maxY = gearCentre().y + 6
         maxY = min(max(maxY, size.height + Self.margin), panelSize.height - Self.margin)
         return CGRect(x: maxX - size.width, y: maxY - size.height, width: size.width, height: size.height)
     }

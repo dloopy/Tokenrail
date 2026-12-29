@@ -19,5 +19,7 @@ DIR="$(mktemp -d)"
 trap 'rm -rf "$DIR"' EXIT
 gh run download "$RUN" --name Tokenrail --dir "$DIR"
 (cd "$DIR" && shasum -a 256 -c "Tokenrail-$VERSION.zip.sha256")
+# The README tells people to run this check, so it has to pass before they can.
+gh attestation verify "$DIR/Tokenrail-$VERSION.zip" --owner dloopy
 gh release create "$TAG" "$DIR/Tokenrail-$VERSION.zip" "$DIR/Tokenrail-$VERSION.zip.sha256" \
   --draft --verify-tag --title "Tokenrail $VERSION" --generate-notes

@@ -25,7 +25,10 @@ enum SnapshotMode {
                 secrets: EphemeralSecretStore(),
                 logStore: LogUsageStore(roots: [:], indexURL: nil)
             )
-            model.loadSynchronouslyForSnapshot()
+            let demo = DemoUsageSource()
+            model.loadForSnapshot(Dictionary(uniqueKeysWithValues: prefs.visibleTrackers.map {
+                ($0.id, .sample(demo.sample(for: $0, period: prefs.period, settings: prefs, now: Date(), calendar: .current)))
+            }))
             return model
         }
 
@@ -36,15 +39,15 @@ enum SnapshotMode {
             tokens: TokenCounts(input: 210_000, output: 31_000, cacheRead: 650_000), costUSD: 1.12,
             models: [ModelUsage(model: "gpt-6.2-sol", costUSD: 0.86), ModelUsage(model: "gpt-6.2-astra", costUSD: 0.26)],
             quotas: [
-                QuotaUsage(label: "5-hour limit", usedFraction: 0.04, resetsAt: now.addingTimeInterval(2 * 3_600 + 600), windowMinutes: 300),
-                QuotaUsage(label: "Weekly limit", usedFraction: 0.30, resetsAt: now.addingTimeInterval(3 * 86_400 + 4 * 3_600), windowMinutes: 10_080),
+                QuotaUsage(name: "5-hour limit", used: 0.04, resetsAt: now.addingTimeInterval(2 * 3_600 + 600), windowMinutes: 300),
+                QuotaUsage(name: "Weekly limit", used: 0.30, resetsAt: now.addingTimeInterval(3 * 86_400 + 4 * 3_600), windowMinutes: 10_080),
             ],
             series: [0, 0, 0.1, 0.3, 0.2, 0.4, 0.12], isEstimate: true,
             sourceLabel: "Local logs · API prices", typicalDailyUSD: 4.71
         )
         let antigravity = UsageSample(
             tokens: .zero, costUSD: 0,
-            quotas: [QuotaUsage(label: "Gemini 4 Hydrogen", usedFraction: 0.38, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600))],
+            quotas: [QuotaUsage(name: "Gemini 4 Hydrogen", used: 0.38, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600))],
             isEstimate: false, sourceLabel: "Antigravity · plan quota", hasTokenCounts: false, hasCost: false
         )
         let claudeToday = UsageSample(
@@ -78,8 +81,8 @@ enum SnapshotMode {
         // Claude limited and burning fast: the case the pace line exists for.
         var claudeLimited = claudeToday
         claudeLimited.quotas = [
-            QuotaUsage(label: "5-hour limit", usedFraction: 0.72, resetsAt: now.addingTimeInterval(2 * 3_600), windowMinutes: 300),
-            QuotaUsage(label: "Weekly limit", usedFraction: 0.45, resetsAt: now.addingTimeInterval(1.75 * 86_400), windowMinutes: 10_080),
+            QuotaUsage(name: "5-hour limit", used: 0.72, resetsAt: now.addingTimeInterval(2 * 3_600), windowMinutes: 300),
+            QuotaUsage(name: "Weekly limit", used: 0.45, resetsAt: now.addingTimeInterval(1.75 * 86_400), windowMinutes: 10_080),
         ]
         let limited = liveModel(hover: "anthropic", claude: claudeLimited)
         for (name, scheme) in [("menu-dark", ColorScheme.dark), ("menu-light", .light)] {
@@ -91,7 +94,33 @@ enum SnapshotMode {
             )
         }
 
+        // The last reading is older than the last use: a minimum, and nothing.
+        var claudeStale = claudeToday
+        claudeStale.quotas = [
+            QuotaUsage(name: "5-hour limit", used: 0, resetsAt: nil, windowMinutes: 300, observedAt: now.addingTimeInterval(-2 * 86_400), certainty: .unknown),
+            QuotaUsage(name: "Weekly limit", used: 0.44, resetsAt: now.addingTimeInterval(4.5 * 86_400), windowMinutes: 10_080, observedAt: now.addingTimeInterval(-2 * 86_400), certainty: .atLeast),
+        ]
+        let stale = liveModel(hover: "anthropic", claude: claudeStale)
+        render(
+            GlanceView(readings: stale.readings, currency: .eur, period: .today, now: now)
+                .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
+            to: outputDirectory.appending(path: "menu-stale.png")
+        )
+
+        func single(_ position: Double) -> AppModel {
+            let m = makeModel {
+                $0.autoHide = false; $0.dataMode = .live; $0.railPosition = position
+                for i in $0.trackers.indices { $0.trackers[i].isVisible = $0.trackers[i].id == "anthropic" }
+            }
+            m.loadForSnapshot(["anthropic": .sample(claudeLimited)])
+            m.hover("anthropic")
+            return m
+        }
+
         let scenes: [(String, AppModel)] = [
+            ("live-stale", stale),
+            ("one-ring", single(0.5)),
+            ("one-ring-bottom", single(1)),
             ("live-pace", limited),
             ("live-models", liveModel(hover: "anthropic")),
             ("live-models-7d", liveModel(hover: "anthropic", period: .last7Days, claude: claudeWeek)),
@@ -151,9 +180,9 @@ enum SnapshotMode {
     }
 
     @MainActor
-    private static func render(_ view: some View, to url: URL) {
+    private static func render(_ view: some View, scale: CGFloat = 2, to url: URL) {
         let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
+        renderer.scale = scale
         guard let tiff = renderer.nsImage?.tiffRepresentation,
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
         else { return }
@@ -190,11 +219,6 @@ enum SnapshotMode {
         }
         .frame(width: 1024, height: 1024)
 
-        let renderer = ImageRenderer(content: icon)
-        renderer.scale = 1
-        guard let tiff = renderer.nsImage?.tiffRepresentation,
-              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-        else { return }
-        try? png.write(to: url)
+        render(icon, scale: 1, to: url)
     }
 }

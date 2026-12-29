@@ -54,7 +54,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         }
 
         for reading in readings where reading.state == .ready {
-            for quota in reading.quotas {
+            for quota in reading.quotas where quota.isKnown {
                 guard let resetsAt = quota.resetsAt, resetsAt > now else { continue }
                 let key = "\(reading.id)|\(quota.name)"
                 var entry = entries[key] ?? Entry(source: reading.title, limit: quota.name, resetsAt: resetsAt, peak: 0)
@@ -70,7 +70,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
                     entry.fired.insert(kind)
                     alerts.append(Alert(
                         id: "\(key)|\(kind.rawValue)", kind: kind,
-                        title: "\(reading.title): \(Format.percent(quota.used)) of your \(quota.name.lowercased()) used",
+                        title: "\(reading.title): \(quota.percentText) of your \(quota.name.lowercased()) used",
                         body: quota.paceText(now: now) ?? "Resets in \(Format.countdown(to: resetsAt, now: now))"
                     ))
                 }
@@ -80,9 +80,12 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         return alerts
     }
 
-    static func due(_ quota: QuotaLine, now: Date) -> Kind? {
+    static func due(_ quota: QuotaUsage, now: Date) -> Kind? {
+        guard quota.isKnown else { return nil }
         let forecast = quota.forecast(now: now)
         if case .lasts = forecast { return nil }
+        // Only a minimum is known, and at that level it might still last.
+        if forecast == nil, quota.certainty == .atLeast { return nil }
         if quota.used >= nearlyOutLevel { return .nearlyOut }
         guard case .runsOut(let date) = forecast, quota.used >= paceFloor,
               let resetsAt = quota.resetsAt, let window = quota.windowMinutes,

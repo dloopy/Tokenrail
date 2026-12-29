@@ -36,6 +36,17 @@ struct KeychainSecretStore: SecretStore {
         ]
     }
 
+    /// Reads attributes only, which macOS allows without asking.
+    func hint(_ key: SecretKey) -> String? {
+        var q = query(key)
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess else { return nil }
+        // Keys saved by older versions have no comment.
+        return (item as? [String: Any])?[kSecAttrComment as String] as? String ?? "saved"
+    }
+
     func read(_ key: SecretKey) throws -> String? {
         var q = query(key)
         q[kSecReturnData as String] = true
@@ -57,6 +68,7 @@ struct KeychainSecretStore: SecretStore {
         let data = Data(value.utf8)
         let update: [String: Any] = [
             kSecValueData as String: data,
+            kSecAttrComment as String: SecretKey.redacted(value),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         var status = SecItemUpdate(query(key) as CFDictionary, update as CFDictionary)
@@ -115,8 +127,9 @@ final class HotKey {
         self.action = action
     }
 
-    func register(keyCode: UInt32 = UInt32(kVK_ANSI_T), modifiers: UInt32 = UInt32(controlKey | optionKey)) {
-        guard hotKeyRef == nil else { return }
+    /// `false` when another app already has the shortcut.
+    func register(keyCode: UInt32 = UInt32(kVK_ANSI_T), modifiers: UInt32 = UInt32(controlKey | optionKey)) -> Bool {
+        guard hotKeyRef == nil else { return true }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let userData = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
@@ -126,7 +139,12 @@ final class HotKey {
             return noErr
         }, 1, &spec, userData, &handlerRef)
         let id = EventHotKeyID(signature: OSType(0x544B_524C), id: 1) // "TKRL"
-        RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
+        let status = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
+        guard status == noErr else {
+            unregister()
+            return false
+        }
+        return true
     }
 
     func unregister() {

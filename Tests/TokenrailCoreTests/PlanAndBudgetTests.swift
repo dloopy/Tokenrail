@@ -37,7 +37,6 @@ struct CodexCompressedTests {
         #expect(total == TokenCounts(input: 1400, output: 200, cacheRead: 600))
 
         let limits = try #require(await store.planLimits(kind: .codex))
-        #expect(limits.planType == "plus")
         #expect(limits.windows.map(\.usedPercent) == [12, 32]) // from the refresh, the newest snapshot
         #expect(await store.planLimits(kind: .claudeCode) == nil)
 
@@ -47,22 +46,9 @@ struct CodexCompressedTests {
         #expect(again == total)
     }
 
-    @Test func expiredWindowsReadZero() throws {
-        let limits = PlanLimits(observedAt: 0, windows: [
-            .init(usedPercent: 80, windowMinutes: 300, resetsAt: now.timeIntervalSince1970 - 60),
-            .init(usedPercent: 32, windowMinutes: 10_080, resetsAt: now.timeIntervalSince1970 + 86_400),
-        ], planType: nil)
-        let quotas = limits.quotas(now: now)
-        #expect(quotas.map(\.label) == ["5-hour limit", "Weekly limit"])
-        #expect(quotas[0].usedFraction == 0 && quotas[0].resetsAt == nil)
-        #expect(abs(quotas[1].usedFraction - 0.32) < 1e-9)
-    }
-
-    @Test func windowTitles() {
-        #expect(PlanLimits.Window(usedPercent: 1, windowMinutes: 300, resetsAt: nil).title == "5-hour limit")
-        #expect(PlanLimits.Window(usedPercent: 1, windowMinutes: 10_080, resetsAt: nil).title == "Weekly limit")
-        #expect(PlanLimits.Window(usedPercent: 1, windowMinutes: 1_440, resetsAt: nil).title == "Daily limit")
-        #expect(PlanLimits.Window(usedPercent: 1, windowMinutes: 45, resetsAt: nil).title == "45-minute limit")
+    @Test(arguments: [(300, "5-hour limit"), (10_080, "Weekly limit"), (1_440, "Daily limit"), (45, "45-minute limit")])
+    func windowTitles(minutes: Int, title: String) {
+        #expect(PlanLimits.Window(usedPercent: 1, windowMinutes: minutes, resetsAt: nil, observedAt: 0).title == title)
     }
 }
 
@@ -77,8 +63,8 @@ struct BudgetTests {
     func bucket(day: Int, hour: Int = 10, output: Int64) -> UsageBucket {
         // 2026-12-01 + day, priced at Sonnet 5.5 ($10 / M output).
         let base = ISOTimestamp.parse("2026-12-01T00:00:00Z")!.timeIntervalSince1970
-        let h = Int32((base + Double(day) * 86_400 + Double(hour) * 3_600) / 3_600)
-        return UsageBucket(kind: .claudeCode, hour: h, model: "claude-sonnet-5-5", tokens: TokenCounts(output: output))
+        let quarter = UsageBucket.quarter(at: base + Double(day) * 86_400 + Double(hour) * 3_600)
+        return UsageBucket(kind: .claudeCode, quarter: quarter, model: "claude-sonnet-5-5", tokens: TokenCounts(output: output))
     }
 
     @Test func typicalDayAveragesActiveDaysOnly() throws {
@@ -125,8 +111,8 @@ struct BudgetTests {
     @Test func planLimitsDriveTheRingButMoneyStaysInTotals() throws {
         let reading = try liveReading(
             autoBudget: true, spentUSD: 10, typical: 80,
-            quotas: [QuotaUsage(label: "5-hour limit", usedFraction: 0.04, resetsAt: nil),
-                     QuotaUsage(label: "Weekly limit", usedFraction: 0.3, resetsAt: nil)]
+            quotas: [QuotaUsage(name: "5-hour limit", used: 0.04, resetsAt: nil),
+                     QuotaUsage(name: "Weekly limit", used: 0.3, resetsAt: nil)]
         )
         #expect(reading.isQuota && reading.hasCost)
         #expect(abs(reading.fraction - 0.3) < 1e-9)

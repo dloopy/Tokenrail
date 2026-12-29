@@ -16,7 +16,7 @@ struct GlanceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(readings) { source($0) }
-            let projects = ReadingBuilder.projects(readings)
+            let projects = ReadingBuilder.projects(readings, limit: Self.maxProjects)
             if !projects.isEmpty {
                 Divider()
                 projectList(projects)
@@ -41,8 +41,9 @@ struct GlanceView: View {
             switch reading.state {
             case .ready:
                 ForEach(reading.quotas) { limit($0, accent: reading.accent) }
-            case .loading:
-                note("Reading local logs…")
+            case .loading(let progress):
+                ForEach(reading.quotas) { limit($0, accent: reading.accent) }
+                note(progress == nil ? "Loading…" : "Reading local logs…")
             case .failed(let why):
                 note(why)
             }
@@ -50,16 +51,16 @@ struct GlanceView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func limit(_ quota: QuotaLine, accent: Accent) -> some View {
+    private func limit(_ quota: QuotaUsage, accent: Accent) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(quota.name)
                 Spacer(minLength: 8)
-                Text(Format.percent(quota.used)).monospacedDigit().fontWeight(.semibold)
+                Text(quota.percentText).monospacedDigit().fontWeight(.semibold)
             }
             .font(.system(size: 12))
-            bar(quota.used, color: accent.colors[0])
-            if let text = quota.paceText(now: now) ?? quota.resetsAt.map({ "Resets in \(Format.countdown(to: $0, now: now))" }) {
+            bar(quota.isKnown ? quota.used : 0, color: accent.colors[0])
+            if let text = quota.statusText(now: now) {
                 note(text, warns: quota.isAtRisk(now: now))
             }
         }
@@ -72,20 +73,7 @@ struct GlanceView: View {
                 Spacer(minLength: 8)
                 Text(period.title).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            ForEach(projects.prefix(Self.maxProjects)) { project in
-                HStack(spacing: 8) {
-                    Text(project.name).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    Text(Format.money(project.spent, currency: currency)).foregroundStyle(.secondary)
-                    Text(Format.percent(project.share)).frame(width: 34, alignment: .trailing)
-                }
-                .font(.system(size: 12))
-                .monospacedDigit()
-            }
-            let rest = projects.dropFirst(Self.maxProjects)
-            if !rest.isEmpty {
-                note("\(rest.count) more · \(Format.money(rest.reduce(0) { $0 + $1.spent }, currency: currency))")
-            }
+            ForEach(projects) { ProjectRow(project: $0, currency: currency, size: 12) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -102,5 +90,25 @@ struct GlanceView: View {
                 Capsule().fill(color).frame(width: (Self.width - 28) * min(max(fraction, 0), 1))
             }
             .frame(height: 4)
+    }
+}
+
+/// "website ······ €6.10  55%", in the menu and in Settings.
+struct ProjectRow: View {
+    let project: ProjectLine
+    let currency: CurrencyCode
+    let size: CGFloat
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(project.name).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(Format.money(project.spent, currency: currency)).opacity(0.7)
+            Text(Format.percent(project.share)).frame(width: 38, alignment: .trailing)
+        }
+        .font(.system(size: size))
+        .monospacedDigit()
+        .opacity(project.isRest ? 0.7 : 1)
+        .accessibilityElement(children: .combine)
     }
 }

@@ -15,27 +15,37 @@ public enum PaceForecast: Equatable, Sendable {
 
     /// `nil` when there's nothing sound to say: no known window or reset, or
     /// the window has only just opened.
-    /// - Parameter observedAt: when `used` was measured. The rate is taken up
-    ///   to then, so an old snapshot doesn't look like a slow pace.
+    /// - Parameter measuredAt: when `used` was measured, if the limit has been
+    ///   used since. The rate is taken up to then, so an old reading doesn't
+    ///   look like a slow pace. The rest is always projected from now on: what
+    ///   happened in between is unknown, and may be nothing.
     public static func make(
-        used: Double, windowMinutes: Int?, resetsAt: Date?, observedAt: Date?, now: Date
+        used: Double, windowMinutes: Int?, resetsAt: Date?, measuredAt: Date?, now: Date
     ) -> PaceForecast? {
         guard let resetsAt, resetsAt > now, used.isFinite else { return nil }
         if used >= 1 { return .usedUp }
         guard let windowMinutes, windowMinutes > 0 else { return nil }
         let window = Double(windowMinutes) * 60
         let start = resetsAt.addingTimeInterval(-window)
-        let elapsed = min(observedAt ?? now, now).timeIntervalSince(start)
+        let elapsed = min(measuredAt ?? now, now).timeIntervalSince(start)
         guard elapsed / window >= minimumElapsed else { return nil }
-        let projected = max(0, used) / (elapsed / window)
+        let rate = max(0, used) / elapsed
+        let projected = used + rate * resetsAt.timeIntervalSince(now)
         if projected <= 1 { return .lasts(projected: projected) }
-        return .runsOut(at: max(now, start.addingTimeInterval(elapsed / used)))
+        return .runsOut(at: now.addingTimeInterval((1 - used) / rate))
     }
 }
 
-extension QuotaLine {
+extension QuotaUsage {
     public func forecast(now: Date = Date()) -> PaceForecast? {
-        PaceForecast.make(used: used, windowMinutes: windowMinutes, resetsAt: resetsAt, observedAt: observedAt, now: now)
+        guard isKnown else { return nil }
+        let forecast = PaceForecast.make(
+            used: used, windowMinutes: windowMinutes, resetsAt: resetsAt,
+            measuredAt: certainty == .atLeast ? observedAt : nil, now: now
+        )
+        // A minimum can prove that a limit runs out, never that it lasts.
+        if certainty == .atLeast, case .lasts = forecast { return nil }
+        return forecast
     }
 
     /// "Weekly", "5-hour", or the model name for per-model quotas.
@@ -65,6 +75,19 @@ extension QuotaLine {
         }
     }
 
+    /// One line under a limit: where it's heading, or else when it resets, or
+    /// why there's no number.
+    public func statusText(now: Date = Date()) -> String? {
+        if let pace = paceText(now: now) { return pace }
+        let seen = observedAt.map { Format.age(of: $0, now: now) }
+        let reset = resetsAt.map { "resets in \(Format.countdown(to: $0, now: now))" }
+        switch certainty {
+        case .current: return reset.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        case .atLeast: return ["At least this much" + (seen.map { ", read \($0)" } ?? ""), reset].compactMap(\.self).joined(separator: " · ")
+        case .unknown: return "Used since the last reading" + (seen.map { ", \($0)" } ?? "")
+        }
+    }
+
     /// Sort key for "which limit should I worry about": used up, then running
     /// out (soonest first), then the highest level.
     func urgency(now: Date) -> (Int, Double) {
@@ -76,10 +99,10 @@ extension QuotaLine {
     }
 }
 
-extension Sequence where Element == QuotaLine {
-    /// The limit most likely to stop you.
-    public func mostUrgent(now: Date = Date()) -> QuotaLine? {
-        self.max { $0.urgency(now: now) < $1.urgency(now: now) }
+extension Sequence where Element == QuotaUsage {
+    /// The limit most likely to stop you, among those with a known level.
+    public func mostUrgent(now: Date = Date()) -> QuotaUsage? {
+        filter(\.isKnown).max { $0.urgency(now: now) < $1.urgency(now: now) }
     }
 }
 
@@ -94,15 +117,15 @@ public struct MenuBarSummary: Equatable, Sendable {
     /// The limit most likely to stop you or, without plan limits, what you
     /// spent in the period. `nil` until something has loaded.
     public static func make(_ readings: [TrackerReading], currency: CurrencyCode, period: UsagePeriod, now: Date = Date()) -> MenuBarSummary? {
-        let ready = readings.filter { $0.state == .ready }
-        if let quota = ready.flatMap(\.quotas).mostUrgent(now: now),
-           let owner = ready.first(where: { $0.quotas.contains(quota) }) {
-            var text = Format.percent(quota.used)
+        let limited = readings.filter(\.hasLevel)
+        if let quota = limited.flatMap(\.quotas).mostUrgent(now: now),
+           let owner = limited.first(where: { $0.quotas.contains(quota) }) {
+            var text = quota.percentText
             if case .runsOut(let date) = quota.forecast(now: now) { text += " · \(Format.countdown(to: date, now: now))" }
             let pace = quota.paceText(now: now).map { ". \($0)" } ?? ""
-            return MenuBarSummary(text: text, fraction: quota.used, detail: "\(owner.title) \(quota.name): \(Format.percent(quota.used)) used\(pace)")
+            return MenuBarSummary(text: text, fraction: quota.used, detail: "\(owner.title) \(quota.name): \(quota.percentText) used\(pace)")
         }
-        let priced = ready.filter(\.hasCost)
+        let priced = readings.filter { $0.state == .ready && $0.hasCost }
         guard !priced.isEmpty else { return nil }
         let totals = ReadingBuilder.totals(priced)
         let money = Format.money(totals.spent, currency: currency)

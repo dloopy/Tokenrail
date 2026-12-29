@@ -175,7 +175,6 @@ public enum SVGPath {
                 control2: CGPoint(x: end.x - t * endTangent.x, y: end.y - t * endTangent.y)
             )
             (start, startTangent) = (end, endTangent)
-            _ = endTangent
         }
     }
 

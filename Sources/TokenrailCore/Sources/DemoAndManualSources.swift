@@ -41,7 +41,7 @@ public struct DemoUsageSource: UsageSource {
         func tokens(costingUSD usd: Double) -> TokenCounts {
             func t(_ share: Double, _ rate: Double) -> Int64 {
                 let perToken = rate * Self.referenceMultiplier / 1_000_000
-                return perToken > 0 ? Int64((usd * share / perToken).rounded()) : 0
+                return perToken > 0 ? TokenCounts.whole(usd * share / perToken) : 0
             }
             return TokenCounts(
                 input: t(profile.mix.input, rates.input),
@@ -126,6 +126,8 @@ public struct ManualUsageSource: UsageSource {
 extension Format {
     /// "10×", "2.5×".
     public static func multiplier(_ value: Double) -> String {
+        // Also called with what's being typed, before it's sanitised.
+        let value = value.isFinite ? min(max(value, 0), 1e6) : 0
         let rounded = (value * 10).rounded() / 10
         return rounded == rounded.rounded() ? "\(Int(rounded))×" : "\(rounded)×"
     }

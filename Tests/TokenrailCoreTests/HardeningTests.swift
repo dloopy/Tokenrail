@@ -98,7 +98,7 @@ struct HardeningTests {
 
         try StatusLineInstaller.apply(install: true, tapPath: "/Applications/T.app/T", settingsURL: link, support: support)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == real.path)
-        #expect(StatusLineInstaller.isInstalled(settingsURL: real))
+        #expect(try StatusLineInstaller.isInstalled(settings: String(contentsOf: real, encoding: .utf8)))
         #expect(try mode(real) == 0o640)
         // The backup may hold API keys: private, and never beside the dotfiles.
         #expect(try mode(backup) == 0o600)

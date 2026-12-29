@@ -28,6 +28,8 @@ with what you've spent and what's left. Move away and everything tucks back into
   Without plan limits it shows what you've spent.
 - **Pace, not just percent.** "On pace for 60% by reset" or "Runs out in 1h 10m, resets in 2h": each limit
   is projected at your average rate since its window opened. Nothing is claimed in the first 10% of a window.
+- **Honest about old readings.** Tools only report limits while they run. If you've used one well after its last
+  reading (20 minutes or more), you see `44%+` (at least that much) or `—` (unknown), never an old number posing as today's.
 - **Alerts that stay quiet.** A notification when a limit will run out before it resets, when it's nearly
   gone, and when one you'd almost used up starts over. Each fires once per window, and never for a limit
   that will last anyway.
@@ -56,6 +58,8 @@ with what you've spent and what's left. Move away and everything tucks back into
       Tokenrail can add a small tap in front of it (Settings → Sources → **Claude plan limits →
       Connect**, or `Tokenrail --claude-statusline install`). Your own status line keeps running unchanged,
       and **Disconnect** restores your settings exactly.
+    - **Orca:** if you run your agents in Orca, Claude Code has no status line there. Orca keeps its own local
+      record of your Claude and Codex limits, and Tokenrail reads the latest numbers from it. Nothing to set up.
     - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
       Keychain. These figures are billed amounts.
     - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The
@@ -68,8 +72,9 @@ with what you've spent and what's left. Move away and everything tucks back into
 - **Every model, not just one.** In Live mode each card lists the models behind its ring (Claude Fable,
   Opus, Sonnet… or each Gemini quota) with their spend and a share bar. The card grows to fit, and the
   *Token costs* table shows the same split.
-- **Fast.** The first index of ~32 GB of transcripts takes ~28 s on an M1 Pro. After that, each refresh
-  reads only the new bytes (~0.1 s).
+- **Fast.** The first index of ~32 GB of transcripts takes ~28 s on an M1 Pro (longer with more history or a
+  busy Mac). After that, each refresh reads only the new bytes (~0.1 s), and reopening the app shows the last
+  index straight away while it catches up.
 - **Click a ring** to pin its card. **Drag the rail** to slide it along the edge. **⌃⌥T** shows or hides it
   from anywhere.
 - Respects **Reduce Motion**, labels every ring for **VoiceOver**, and supports € / $ / £.

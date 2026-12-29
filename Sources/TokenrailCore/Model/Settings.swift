@@ -75,9 +75,6 @@ public enum LiveConnector: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// Never talks to anything beyond this Mac.
-    public var isLocal: Bool { self == .claudeCodeLogs || self == .codexLogs || self == .antigravity }
-
     /// Backed by the on-disk log index (`LogUsageStore`).
     public var readsLogs: Bool { self == .claudeCodeLogs || self == .codexLogs }
 }
@@ -98,6 +95,15 @@ public enum CurrencyCode: String, Codable, CaseIterable, Sendable {
         case .eur: "€"
         case .usd: "$"
         case .gbp: "£"
+        }
+    }
+
+    /// Rough exchange rate to start from; the real one is up to the user.
+    public var typicalPerUSD: Double {
+        switch self {
+        case .eur: 0.92
+        case .usd: 1
+        case .gbp: 0.79
         }
     }
 }
@@ -269,10 +275,11 @@ public struct Preferences: Codable, Equatable, Sendable {
         }
         if s.trackers.isEmpty { s.trackers = Preferences.defaultTrackers }
         s.trackers = Array(s.trackers.prefix(Preferences.maxTrackers))
-        s.currency.perUSD = finite(currency.perUSD, 0.0001, 100_000, 0.92)
+        s.currency.perUSD = finite(currency.perUSD, 0.0001, 100_000, currency.code.typicalPerUSD)
         s.demoRateMultiplier = finite(demoRateMultiplier, 0.1, 1_000, 10)
         s.railPosition = finite(railPosition, 0, 1, 0.5)
-        if let pinned = pinnedTrackerID, !s.trackers.contains(where: { $0.id == pinned }) {
+        // A pinned card keeps the rail open, so it must be one that shows.
+        if let pinned = pinnedTrackerID, !s.visibleTrackers.contains(where: { $0.id == pinned }) {
             s.pinnedTrackerID = nil
         }
         s.schemaVersion = Preferences.currentSchema
@@ -281,28 +288,11 @@ public struct Preferences: Codable, Equatable, Sendable {
 
     public var visibleTrackers: [Tracker] { trackers.filter(\.isVisible) }
 
-    /// A copy with presentation-only fields reset. Two preferences with equal
-    /// fingerprints produce identical usage numbers, so pinning a card or
-    /// moving the rail never invalidates an in-flight refresh.
-    public var dataFingerprint: Preferences {
-        var copy = self
-        copy.ringDisplay = .percent
-        copy.autoHide = true
-        copy.hotKeyEnabled = true
-        copy.launchAtLogin = false
-        copy.menuBarDetail = true
-        copy.limitAlerts = true
-        copy.railPosition = 0.5
-        copy.pinnedTrackerID = nil
-        return copy
-    }
-
     public static let defaultTrackers: [Tracker] = [
         Tracker(
             id: "openai", name: "GPT-6.3 Astra", provider: .openAI, accent: .violet,
             dailyBudget: 2.77,
-            // Example rates — edit to match your plan.
-            rates: TokenRates(input: 1.25, output: 10, cacheWrite5m: 1.25, cacheWrite1h: 1.25, cacheRead: 0.125),
+            rates: TokenRates(input: 8, output: 40, cacheWrite5m: 10, cacheWrite1h: 20, cacheRead: 0.40),
             manualDailyTokens: TokenCounts(input: 120_000, output: 18_000, cacheRead: 300_000),
             connector: .codexLogs
         ),

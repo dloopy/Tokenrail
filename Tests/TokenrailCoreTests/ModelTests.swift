@@ -36,16 +36,56 @@ struct PricingTests {
         ("claude-fable-5-2", 8.0, 0.20),
         ("claude-fable-5", 10.0, 1.0),
         ("CLAUDE-HAIKU-5-5", 0.10, 0.01),
+        ("claude-opus-5-6", 4.0, 0.20),
+        ("claude-sonnet-5-6", 2.0, 0.10),
+        ("gpt-6.3-astra", 8.0, 0.40),
+        ("gpt-5.5-2026-04-23", 5.0, 0.50),
+        ("gpt-6.2-sol+long", 4.0, 0.20),
+        ("claude-opus-5-5+fast", 8.0, 0.40),
+        ("claude-haiku-5-5+long", 0.50, 0.05),
     ])
-    func priceBookPicksTheLongestPrefix(model: String, input: Double, cacheRead: Double) throws {
+    func priceBookKnowsPublishedPrices(model: String, input: Double, cacheRead: Double) throws {
         let rates = try #require(PriceBook.rates(forModel: model))
         #expect(rates.input == input)
         #expect(abs(rates.cacheRead - cacheRead) < 1e-9)
     }
 
     @Test func unknownModelsHaveNoPublishedPrice() {
-        #expect(PriceBook.rates(forModel: "gpt-6.2-sol") == nil)
-        #expect(PriceBook.rates(forModel: "") == nil)
+        // A new model must not inherit the price of an older namesake.
+        for id in ["", "+fast", "codex-auto-review", "claude-opus-5-7", "claude-opus-5-55", "gpt-6.3-astra-mini"] {
+            #expect(PriceBook.rates(forModel: id) == nil, "\(id)")
+        }
+    }
+
+    @Test func dearerRequestsAreMarkedOnTheModel() {
+        #expect(PriceBook.pricedID("claude-haiku-5-5", promptTokens: 100_000) == "claude-haiku-5-5")
+        #expect(PriceBook.pricedID("claude-haiku-5-5", promptTokens: 100_001) == "claude-haiku-5-5+long")
+        #expect(PriceBook.pricedID("claude-opus-5-5", promptTokens: 900_000, isFast: true) == "claude-opus-5-5+fast")
+        #expect(PriceBook.pricedID("gpt-6.3-astra", promptTokens: 272_001) == "gpt-6.3-astra+long")
+        #expect(PriceBook.rates(forModel: "gpt-6.3-astra+long")?.output == 60)
+        #expect(ModelNaming.displayName(for: "claude-opus-5-5+fast") == "Claude Opus 5.5")
+    }
+
+    @Test func hugeCountsStayCountable() throws {
+        let huge = TokenCounts(input: .max, output: .max, cacheWrite5m: .max, cacheWrite1h: .max, cacheRead: .max)
+        #expect((huge + huge).total == 5 * TokenCounts.limit)
+        #expect(huge.scaled(by: 1e300).total == 5 * TokenCounts.limit)
+        let json = #"{"input":9000000000000000000,"output":-5,"cacheWrite5m":0,"cacheWrite1h":0,"cacheRead":0}"#
+        #expect(try JSONDecoder().decode(TokenCounts.self, from: Data(json.utf8)) == TokenCounts(input: TokenCounts.limit))
+        let line = LogFixture.claudeLine(id: "m", request: "r", at: "2026-12-16T10:00:00Z", input: Int.max, output: 1)
+        #expect(LogLineParser.parseClaudeCode(Data(line.utf8))?.tokens.input == TokenCounts.limit)
+    }
+
+    @Test func extremeNumbersFormat() {
+        #expect(Format.percent(1e300) == "999%+" && Format.percent(-1) == "0%")
+        #expect(Format.countdown(to: Date(timeIntervalSince1970: 1e300), now: Date()).contains("d"))
+    }
+
+    @Test func hiddenTrackersCantBePinned() {
+        var prefs = Preferences(pinnedTrackerID: "google")
+        #expect(prefs.sanitized().pinnedTrackerID == "google")
+        prefs.trackers[2].isVisible = false
+        #expect(prefs.sanitized().pinnedTrackerID == nil)
     }
 }
 
