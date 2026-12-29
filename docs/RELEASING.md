@@ -20,7 +20,13 @@ in local refs.
 3. When the build is green, run `scripts/draft-release.sh`. It drafts a release with that exact zip.
 4. Download the zip from the draft in a browser, install it by following the README, then press **Publish**.
 
-Release the zip that Actions built, not one from your Mac: the attestation only covers that file.
+Prefer the zip that Actions built: the attestation only covers that file.
+
+### Without GitHub Actions
+
+When Actions isn't available, put `[skip ci]` in the message of the version commit, tag and push it as above, and run
+`scripts/draft-release.sh --local`. It tests, builds and zips the tagged commit on your Mac. Such a release has no
+attestation: keep the line in its notes that says so, and name the version in README.md and SECURITY.md.
 
 ## Removing the "Open Anyway" step
 

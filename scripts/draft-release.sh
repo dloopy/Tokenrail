@@ -1,13 +1,29 @@
 #!/usr/bin/env bash
-# Drafts the GitHub release for the current version from the zip that GitHub
-# Actions built for its tag. Nothing is public until you press Publish.
-# Usage: scripts/draft-release.sh   (see docs/RELEASING.md)
+# Drafts the GitHub release for the current version. Nothing is public until
+# you press Publish.
+# Usage: scripts/draft-release.sh           the zip GitHub Actions built for the tag
+#        scripts/draft-release.sh --local   a zip built here, without attestation
+# See docs/RELEASING.md.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 TAG="v$VERSION"
 COMMIT="$(git rev-parse "$TAG^{commit}")"
+
+if [[ "${1:-}" == "--local" ]]; then
+  # The zip has to be what anyone would build from the tag.
+  if [[ -n "$(git status --porcelain)" || "$(git rev-parse HEAD)" != "$COMMIT" ]]; then
+    echo "Check out $TAG with no uncommitted changes first." >&2
+    exit 1
+  fi
+  swift test
+  scripts/package.sh
+  gh release create "$TAG" "build/Tokenrail-$VERSION.zip" "build/Tokenrail-$VERSION.zip.sha256" \
+    --draft --verify-tag --title "Tokenrail $VERSION" --generate-notes \
+    --notes "Built on the maintainer's Mac, so this release has no GitHub build attestation."
+  exit 0
+fi
 
 RUN="$(gh run list --workflow build.yml --branch "$TAG" --commit "$COMMIT" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
 if [[ -z "$RUN" ]]; then
