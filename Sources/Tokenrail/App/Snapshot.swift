@@ -239,10 +239,11 @@ enum SnapshotMode {
     @MainActor
     private static func panel(_ model: AppModel, note: String? = nil, hasNeck: Bool = true, isLight: Bool = false, now: Date) -> some View {
         let state = DropState(), width: CGFloat = 460
-        let summary = MenuBarSummary.make(model.readings, currency: model.shown.currency.code, period: model.shown.period, now: now)
-        state.itemText = model.shown.dataMode == .live ? summary?.text ?? "" : ""
-        state.itemFraction = summary?.fraction ?? 0.75
-        state.isItemMeasured = summary?.isMeasured ?? true
+        let summary = model.shown.dataMode == .live
+            ? MenuBarSummary.make(model.readings, currency: model.shown.currency.code, period: model.shown.period, now: now) : nil
+        state.itemText = summary?.text ?? ""
+        state.itemFraction = summary?.fraction ?? 0
+        state.isItemMeasured = summary?.isMeasured ?? false
         state.bodyX = (width - DropState.bodyWidth) / 2
         let itemWidth = 40 + (state.itemText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
         state.neck = hasNeck ? (width - itemWidth) / 2...(width + itemWidth) / 2 : nil

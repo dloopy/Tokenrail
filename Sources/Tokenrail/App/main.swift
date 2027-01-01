@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onReadingsUpdated = { [weak self] in self?.readingsUpdated() }
         model.onSettingsOpened = { [weak self] in self?.settingsWindow.show() }
         notifier.onOpen = { [weak self] in self?.drop.open() }
-        notifier.onDrop = { [weak self] in self?.drop.tell($0) ?? false }
+        notifier.onDrop = { [weak self] in self?.drop.tell($0, else: $1) }
 
         StatusLineInstaller.forgetIfRemoved()
         installEditMenu()
@@ -129,12 +129,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         drop = DropController(model: model, item: statusItem)
         drop.onSettings = { [weak self] in self?.model.openSettings() }
+        drop.onMenu = { [weak self] in self?.showMenu() }
         updateStatusButton()
     }
 
     @objc private func statusItemPressed() {
         let event = NSApp.currentEvent
         guard event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true else { return drop.toggle() }
+        showMenu()
+    }
+
+    private func showMenu() {
         drop.close()
         // Set only for this click: with a menu, the item never reports one.
         statusItem.menu = contextMenu()
@@ -155,17 +160,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The ring fills to the most urgent limit, with its number beside it.
+    /// Dashed while there's nothing real to show.
     private func updateStatusButton() {
         guard let button = statusItem?.button else { return }
         let shown = model.shown
-        let summary = model.settings.menuBarDetail && shown.dataMode == .live
+        let summary = shown.dataMode == .live
             ? MenuBarSummary.make(model.readings, currency: shown.currency.code, period: shown.period)
             : nil
-        button.image = Self.statusImage(fraction: summary?.fraction ?? 0.75, isMeasured: summary?.isMeasured ?? true)
-        button.title = summary.map { " " + $0.text } ?? ""
+        let text = model.settings.menuBarDetail ? summary?.text ?? "" : ""
+        let fraction = summary?.fraction ?? 0, isMeasured = summary?.isMeasured ?? false
+        button.image = Self.statusImage(fraction: fraction, isMeasured: isMeasured)
+        button.title = text.isEmpty ? "" : " " + text
         button.toolTip = summary?.detail
         button.setAccessibilityLabel(summary.map { "Tokenrail. \($0.detail)" } ?? "Tokenrail")
-        drop.update(text: summary?.text ?? "", fraction: summary?.fraction ?? 0.75, isMeasured: summary?.isMeasured ?? true)
+        drop.update(text: text, fraction: fraction, isMeasured: isMeasured)
     }
 
     private func item(_ title: String, _ action: Selector, key: String, target: AnyObject? = nil) -> NSMenuItem {

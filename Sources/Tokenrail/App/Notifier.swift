@@ -3,8 +3,8 @@ import TokenrailCore
 import UserNotifications
 
 /// Turns `LimitAlerts` decisions into a line from the menu bar or a macOS
-/// notification. Everything stays on this Mac. Does nothing when run outside an app bundle (`swift run`),
-/// where the notification centre isn't available.
+/// notification. Everything stays on this Mac. Does nothing when run outside an
+/// app bundle (`swift run`), where the notification centre isn't available.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let stateURL: URL
@@ -14,10 +14,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// be dropped, so it waits.
     private var hasAnswer = false
     private var waiting: [LimitAlerts.Alert] = []
+    /// Could be shown neither way: the menu bar was hidden and notifications
+    /// are off. They get another chance with every reading, while still true.
+    private var unseen: [LimitAlerts.Alert] = []
     /// Clicking a notification opens the panel.
     var onOpen: (() -> Void)?
-    /// Shows a line under the menu bar. `false` if it can't be seen there.
-    var onDrop: ((String) -> Bool)?
+    /// Shows a line under the menu bar, or calls back if it can't be seen there.
+    var onDrop: ((LimitAlerts.Alert, @escaping () -> Void) -> Void)?
 
     init(stateURL: URL = SecureFile.supportDirectory().appending(path: "limit-alerts.json")) {
         self.stateURL = stateURL
@@ -36,24 +39,39 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     private func answered() {
         hasAnswer = true
-        waiting.forEach(notify)
+        waiting.forEach { notify($0, orKeep: $0.kind != .reset) }
         waiting = []
     }
 
     func update(_ readings: [TrackerReading], style: AlertStyle) {
-        guard center != nil, style != .off else { return }
+        guard center != nil, style != .off else { return unseen = [] }
         let before = alerts
         let due = alerts.evaluate(readings)
         if alerts != before { alerts.save(to: stateURL) }
-        for alert in due {
+        let again = unseen.filter { old in !due.contains { $0.sourceID == old.sourceID && $0.limit == old.limit } }
+            .compactMap { LimitAlerts.updated($0, readings) }
+        unseen = []
+        for alert in due + again {
             // A reset can wait until you look. Running out can't.
-            if style == .drop, alert.kind != .reset, onDrop?(alert.line) == true { continue }
-            notify(alert)
+            if style == .drop, alert.kind != .reset, let onDrop {
+                onDrop(alert) { [weak self] in self?.notify(alert, orKeep: true) }
+            } else {
+                notify(alert)
+            }
         }
     }
 
-    private func notify(_ alert: LimitAlerts.Alert) {
+    private func notify(_ alert: LimitAlerts.Alert, orKeep: Bool = false) {
         guard hasAnswer else { return waiting.append(alert) }
+        center?.getNotificationSettings { [weak self] settings in
+            let isAllowed = settings.authorizationStatus != .denied && settings.authorizationStatus != .notDetermined
+            Task { @MainActor in
+                if isAllowed { self?.post(alert) } else if orKeep { self?.unseen.append(alert) }
+            }
+        }
+    }
+
+    private func post(_ alert: LimitAlerts.Alert) {
         let content = UNMutableNotificationContent()
         content.title = alert.title
         content.body = alert.body

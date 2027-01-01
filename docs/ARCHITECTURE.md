@@ -72,7 +72,9 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 - After each refresh `AppModel.onReadingsUpdated` updates the status item and, in Live mode, feeds
   `LimitAlerts`. That's a pure state machine (at most one alert of each kind per window) saved in
   `limit-alerts.json`, so relaunching doesn't repeat an alert. `Notifier` delivers: a line from the menu bar
-  (`DropController.tell`), or a macOS notification for resets, by choice, or when the item can't be seen.
+  (`DropController.tell`), or a macOS notification for resets, by choice, or when nobody would see the line: the item is
+  hidden, the screen is off or locked, or there was no input for 2 minutes. If notifications are off too, the warning
+  waits and is tried again after each reading, with new numbers, while it's still true.
 - Sources only report the present, so `LimitTrail` remembers the readings of each limit's current window for the
   chart (at most 200 each, in `limit-trail.json`). `LimitChart` joins them from zero at the window's start and adds
   the same average-rate forecast the menu bar uses, so the two never disagree.
@@ -102,7 +104,9 @@ front. It exists on screen only while something shows.
   may still report one). Either way there's no
   neck, and the panel opens at the top right.
 - The window is larger than the outline, for the shadow. `letClicksThrough` sets `ignoresMouseEvents` around it.
-- The warning line never becomes key. It waits while the pointer is on it, and clicking it opens the panel.
+- The warning line never becomes key. It waits while the pointer is on it, and clicking it opens the panel. One that
+  comes while the panel is open, and isn't what its sentence says, shows after it closes.
+- Content taller than the screen scrolls. `ImageRenderer` can't draw that, so no snapshot shows it.
 
 ## The rail
 

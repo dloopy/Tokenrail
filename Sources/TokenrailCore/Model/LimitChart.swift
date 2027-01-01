@@ -80,7 +80,8 @@ extension LimitTrail.Window {
 /// where it's heading at the pace the rest of the app uses.
 public struct LimitChart: Equatable, Sendable {
     public struct Level: Equatable, Sendable {
-        public var used: Double
+        /// `nil` after now without a forecast: nobody knows.
+        public var used: Double?
         public var isUsedUp: Bool
     }
 
@@ -89,7 +90,10 @@ public struct LimitChart: Equatable, Sendable {
     public var now: Date
     /// From zero at the start to the last reading.
     public var measured: [LimitPoint]
-    /// Where the projection ends. `nil` when there's too little to go on.
+    /// For a minimum: the same level again, now. What was used in between is
+    /// unknown.
+    public var held: LimitPoint?
+    /// Where the projection, which starts now, ends. `nil` when there's too little to go on.
     public var projected: LimitPoint?
     public var runsOutAt: Date?
 
@@ -102,6 +106,7 @@ public struct LimitChart: Equatable, Sendable {
         let last = LimitPoint(at: quota.certainty == .atLeast ? min(max(quota.observedAt ?? now, start), now) : now, used: quota.used)
         let measured = [LimitPoint(at: start, used: 0)] + points.filter { $0.at > start && $0.at < last.at } + [last]
         var chart = LimitChart(start: start, end: end, now: now, measured: measured)
+        if last.at < now { chart.held = LimitPoint(at: now, used: quota.used) }
         switch quota.forecast(now: now) {
         case .runsOut(let date):
             chart.runsOutAt = date
@@ -116,8 +121,8 @@ public struct LimitChart: Equatable, Sendable {
     /// The level at any moment of the window: between readings, or projected.
     public func level(at date: Date) -> Level {
         if let runsOutAt, date >= runsOutAt, date > now || runsOutAt == now && date == now { return Level(used: 1, isUsedUp: true) }
-        let line = measured + (projected.map { [$0] } ?? [])
-        guard let after = line.firstIndex(where: { $0.at >= date }) else { return Level(used: line.last?.used ?? 0, isUsedUp: false) }
+        let line = measured + [held, projected].compactMap(\.self)
+        guard let after = line.firstIndex(where: { $0.at >= date }) else { return Level(used: nil, isUsedUp: false) }
         guard after > 0 else { return Level(used: line[0].used, isUsedUp: false) }
         let a = line[after - 1], b = line[after], span = b.at.timeIntervalSince(a.at)
         let part = span > 0 ? date.timeIntervalSince(a.at) / span : 1
@@ -132,5 +137,16 @@ extension TrackerReading {
         let known = quotas.filter(\.isKnown)
         if let urgent = known.mostUrgent(now: now), urgent.isAtRisk(now: now) { return urgent }
         return known.min { ($0.windowMinutes ?? .max) < ($1.windowMinutes ?? .max) }
+    }
+
+    /// The other limits, in their own order. Quotas per model come in no useful
+    /// one, and there can be many: the fullest first.
+    public func bars(besides charted: String?) -> [QuotaUsage] {
+        let others = quotas.filter { $0.name != charted }
+        guard others.contains(where: { $0.windowMinutes == nil && $0.isKnown }) else { return others }
+        return others.enumerated().sorted { a, b in
+            let x = a.element.isKnown ? a.element.used : -1, y = b.element.isKnown ? b.element.used : -1
+            return x == y ? a.offset < b.offset : x > y
+        }.map(\.element)
     }
 }

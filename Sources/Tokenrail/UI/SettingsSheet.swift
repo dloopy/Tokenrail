@@ -111,7 +111,7 @@ private struct GeneralTab: View {
                 VStack(spacing: 12) {
                     Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", model.isHotKeyTaken ? "Another app already uses it" : "Opens the panel from anywhere") }
                     if model.draft.dataMode == .live {
-                        Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Usage in the menu bar", "The limit most likely to stop you, or your spend") }
+                        Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Number in the menu bar", "The limit most likely to stop you, or your spend. The ring shows it either way.") }
                     }
                     Toggle(isOn: $model.draft.launchAtLogin) { rowLabel("Open at login", nil) }
                     Toggle(isOn: $model.draft.showsRail) { rowLabel("Rail on the screen edge", "Rings that slide out from the right edge") }
@@ -156,8 +156,8 @@ private struct GeneralTab: View {
 
     private var alertExplanation: String {
         switch model.draft.alertStyle {
-        case .drop: "A line drops from the menu bar for a few seconds, once per limit. When the menu bar is hidden you get a notification."
-        case .notification: "A macOS notification, once per limit."
+        case .drop: "A line drops from the menu bar for a few seconds: once when a limit is heading to run out, and once when it’s nearly gone. If you’re away or the menu bar is hidden, you get a notification."
+        case .notification: "A macOS notification: once when a limit is heading to run out, and once when it’s nearly gone."
         case .off: "The menu bar still shows when it runs out."
         }
     }

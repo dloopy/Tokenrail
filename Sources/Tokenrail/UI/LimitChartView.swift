@@ -62,14 +62,19 @@ struct LimitChartView: View {
     }
 
     private func step(_ direction: Double) -> KeyPress.Result {
-        asked = min(max((asked ?? chart.now).addingTimeInterval(direction * window / 60), chart.start), chart.end)
+        let step: TimeInterval = window > 86_400 ? 3_600 : 300
+        asked = min(max((asked ?? chart.now).addingTimeInterval(direction * step), chart.start), chart.end)
         return .handled
     }
 
     private func caption(at date: Date) -> String {
-        let level = chart.level(at: date), percent = Format.percent(level.used)
-        if date == chart.now { return level.isUsedUp ? "used up" : isMinimum ? "now \(percent) or more" : "now \(percent)" }
-        return "\(clock.brief(date, now: chart.now)), \(level.isUsedUp ? "used up" : "about \(percent)")"
+        let level = chart.level(at: date), isNow = date == chart.now
+        let when = isNow ? "now " : "\(clock.brief(date, now: chart.now)), "
+        if level.isUsedUp { return isNow ? "used up" : when + "used up" }
+        guard let used = level.used else { return when + "no forecast yet" }
+        // Since the last reading there may have been more.
+        if isMinimum, let last = chart.measured.last, date > last.at { return when + "\(Format.percent(used)) or more" }
+        return when + (isNow ? "" : "about ") + Format.percent(used)
     }
 
     private func lines(_ width: CGFloat) -> some View {
@@ -97,9 +102,15 @@ struct LimitChartView: View {
                 area.closeSubpath()
                 context.fill(area, with: .color(colour.opacity(0.16)))
                 context.stroke(measured, with: .color(colour), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                if let held = chart.held {
+                    var since = Path()
+                    since.addLines([CGPoint(x: x(last.at, width), y: y(last.used)), CGPoint(x: x(held.at, width), y: y(held.used))])
+                    context.stroke(since, with: .color(colour.opacity(0.5)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 4]))
+                }
                 if let projected = chart.projected {
+                    let from = chart.held ?? last
                     var ahead = Path()
-                    ahead.addLines([CGPoint(x: x(last.at, width), y: y(last.used)), CGPoint(x: x(projected.at, width), y: y(projected.used))])
+                    ahead.addLines([CGPoint(x: x(from.at, width), y: y(from.used)), CGPoint(x: x(projected.at, width), y: y(projected.used))])
                     context.stroke(ahead, with: .color(colour), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [0.5, 6]))
                 }
             }
@@ -117,8 +128,10 @@ struct LimitChartView: View {
         return ZStack(alignment: .topLeading) {
             Rectangle().fill(.white.opacity(0.45)).frame(width: 1, height: Self.plot.upperBound - Self.plot.lowerBound + 4)
                 .offset(x: place - 0.5, y: Self.plot.lowerBound - 4)
-            Circle().fill(accent.tip).overlay(Circle().stroke(Theme.surface, lineWidth: 2)).frame(width: 10, height: 10)
-                .offset(x: place - 5, y: y(level.used) - 5)
+            if let used = level.used {
+                Circle().fill(accent.tip).overlay(Circle().stroke(Theme.surface, lineWidth: 2)).frame(width: 10, height: 10)
+                    .offset(x: place - 5, y: y(used) - 5)
+            }
             Text(caption(at: at))
                 .font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.primaryText)
                 .fixedSize()

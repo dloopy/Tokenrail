@@ -1,8 +1,8 @@
 import Foundation
 
 /// Decides when a plan limit deserves a notification. Deliberately quiet:
-/// each kind fires at most once per limit window, and never for a limit that
-/// will last until its reset anyway.
+/// at most two per limit window, one when it's heading to run out and one when
+/// it's nearly gone, and none for a limit that will last until its reset.
 public struct LimitAlerts: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         /// At this pace it runs out before it resets.
@@ -16,6 +16,9 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
     public struct Alert: Equatable, Sendable {
         public var id: String
         public var kind: Kind
+        /// Whose limit, and which.
+        public var sourceID: String
+        public var limit: String
         public var title: String
         public var body: String
         /// All of it in one short sentence, for the drop.
@@ -48,11 +51,13 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
             entries[key] = nil
             let others = readings.first { key == "\($0.id)|\(entry.limit)" }?.quotas.filter { $0.isKnown && $0.name != entry.limit } ?? []
             if entry.peak >= Self.resetWorthTelling, now.timeIntervalSince(entry.resetsAt) < Self.resetNewsAge,
-               let body = Self.resetBody(others, now: now) {
+               let body = Self.resetBody(others, now: now, clock: clock) {
+                // Its time has come. Whether it did, the next reading tells.
+                let limit = QuotaUsage.phrase(entry.limit)
                 alerts.append(Alert(
-                    id: "\(key)|reset", kind: .reset,
-                    title: "\(entry.source): \(QuotaUsage.phrase(entry.limit)) reset",
-                    body: body, line: "\(entry.source)’s \(QuotaUsage.phrase(entry.limit)) has reset."
+                    id: "\(key)|reset", kind: .reset, sourceID: String(key.dropLast(entry.limit.count + 1)), limit: entry.limit,
+                    title: "\(entry.source): \(limit) should have reset",
+                    body: body, line: "\(entry.source)’s \(limit) should have reset."
                 ))
             }
         }
@@ -72,13 +77,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
 
                 if let kind = Self.due(quota, now: now), !entry.fired.contains(kind), !entry.fired.contains(.nearlyOut) {
                     entry.fired.insert(kind)
-                    alerts.append(Alert(
-                        id: "\(key)|\(kind.rawValue)", kind: kind,
-                        title: "\(reading.title): \(quota.percentText) of your \(QuotaUsage.phrase(quota.name)) used",
-                        body: quota.paceText(now: now) ?? "Resets in \(Format.countdown(to: resetsAt, now: now))",
-                        line: Headline.warning(reading.title, quota, now: now, clock: clock)
-                            ?? "\(reading.title) is at \(quota.percentText) of its \(QuotaUsage.phrase(quota.name))."
-                    ))
+                    alerts.append(Self.warning(kind, reading, quota, now: now, clock: clock))
                 }
                 entries[key] = entry
             }
@@ -86,14 +85,48 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         return alerts
     }
 
+    /// Clock times, as a notification may be read long after it came.
+    private static func warning(_ kind: Kind, _ reading: TrackerReading, _ quota: QuotaUsage, now: Date, clock: WallClock) -> Alert {
+        let limit = QuotaUsage.phrase(quota.name)
+        let level = quota.certainty == .atLeast ? "\(Format.percent(quota.used)) or more" : quota.percentText
+        let reset = quota.resetsAt.map { clock.moment($0, now: now) } ?? ""
+        let body: String, line: String
+        switch quota.forecast(now: now) {
+        case .usedUp:
+            body = "Resets \(reset)."
+            line = Headline.warning(reading.title, quota, now: now, clock: clock) ?? ""
+        case .runsOut(let date):
+            let out = "runs out around \(clock.time(date, now: now))"
+            body = "\(out.prefix(1).uppercased() + out.dropFirst()), resets \(reset)."
+            line = kind == .nearlyOut ? "\(reading.title) is at \(level) and \(out)." : "\(reading.title) \(out)."
+        case .lasts, nil:
+            body = "Resets \(reset)."
+            line = "\(reading.title) is at \(level) of its \(limit)."
+        }
+        return Alert(
+            id: "\(reading.id)|\(quota.name)|\(kind.rawValue)", kind: kind, sourceID: reading.id, limit: quota.name,
+            title: "\(reading.title): \(level) of your \(limit) used", body: body, line: line
+        )
+    }
+
+    /// A warning that had to wait, with today's numbers. `nil` once it's no
+    /// longer true.
+    public static func updated(_ alert: Alert, _ readings: [TrackerReading], now: Date = Date(), clock: WallClock = .current) -> Alert? {
+        guard let reading = readings.first(where: { $0.id == alert.sourceID && $0.state == .ready }),
+              let quota = reading.quotas.first(where: { $0.name == alert.limit }),
+              quota.resetsAt.map({ $0 > now }) == true, let kind = due(quota, now: now)
+        else { return nil }
+        return warning(kind, reading, quota, now: now, clock: clock)
+    }
+
     /// What a reset changes for you, given the source's other limits. `nil`
     /// when one of them still stops you: then it's no news.
-    private static func resetBody(_ others: [QuotaUsage], now: Date) -> String? {
+    private static func resetBody(_ others: [QuotaUsage], now: Date, clock: WallClock) -> String? {
         guard let tightest = others.max(by: { $0.used < $1.used }), tightest.used >= nearlyOutLevel else {
-            return "This limit starts again from zero."
+            return "It should start again from zero."
         }
         guard tightest.used < 1 else { return nil }
-        let reset = tightest.resetsAt.map { ", resets in \(Format.countdown(to: $0, now: now))" } ?? ""
+        let reset = tightest.resetsAt.map { ", resets \(clock.moment($0, now: now))" } ?? ""
         return "Your \(QuotaUsage.phrase(tightest.name)) is at \(tightest.percentText)\(reset)."
     }
 

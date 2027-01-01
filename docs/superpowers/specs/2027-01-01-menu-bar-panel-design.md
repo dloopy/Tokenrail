@@ -47,7 +47,7 @@ The mock-up of A was approved on 1 January 2027.
 | --- | --- | --- |
 | A limit is used up | Claude is used up until 22:30. | Who still has room |
 | One runs out before its reset | Claude runs out around 21:40. | How long before the reset, and who has room |
-| No source has a known level | No reading from Claude yet. | Why, and when it comes back |
+| No source has a known level | No current reading from Claude. | Why, and when it comes back |
 | The last used source is `~0%` | Claude should be fresh again. | When it was due, and what confirms it |
 | Every known limit is forecast to last | Nothing runs out before it resets. | The tightest limit |
 | Limits are known, but it's too early to forecast | It's too early to tell how long this lasts. | The tightest limit |
@@ -56,8 +56,8 @@ The mock-up of A was approved on 1 January 2027.
 If some sources are unknown, the line under it names them. "Nothing runs out" is never said about a limit without a reading.
 
 **The warning drop.** When a limit will run out early or is nearly gone, the sentence drops from the bar for 5 s, once
-per window, with the same rules as today's alerts. Hovering keeps it there, clicking opens the panel. It never takes
-focus. In a full-screen app, where the bar is hidden, it's a macOS notification instead. Resets stay notifications.
+for each of the two per window, with the same rules as today's alerts. Hovering keeps it there, clicking opens the panel. It never takes
+focus. In a full-screen app, where the bar is hidden, it's a macOS notification instead, as when nobody is at the Mac. Resets stay notifications.
 
 ## Motion
 

@@ -272,7 +272,35 @@ public struct Preferences: Codable, Equatable, Sendable {
         pinnedTrackerID = try? c.decodeIfPresent(String.self, forKey: .pinnedTrackerID)
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, trackers, ringDisplay, dataMode, period, currency, demoRateMultiplier, autoHide, hotKeyEnabled, launchAtLogin
+        case menuBarDetail, alertStyle, showsRail, showsMoveNotice, railPosition, pinnedTrackerID
+    }
+
     private enum OldKeys: String, CodingKey { case limitAlerts }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(trackers, forKey: .trackers)
+        try c.encode(ringDisplay, forKey: .ringDisplay)
+        try c.encode(dataMode, forKey: .dataMode)
+        try c.encode(period, forKey: .period)
+        try c.encode(currency, forKey: .currency)
+        try c.encode(demoRateMultiplier, forKey: .demoRateMultiplier)
+        try c.encode(autoHide, forKey: .autoHide)
+        try c.encode(hotKeyEnabled, forKey: .hotKeyEnabled)
+        try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(menuBarDetail, forKey: .menuBarDetail)
+        try c.encode(alertStyle, forKey: .alertStyle)
+        try c.encode(showsRail, forKey: .showsRail)
+        try c.encode(showsMoveNotice, forKey: .showsMoveNotice)
+        try c.encode(railPosition, forKey: .railPosition)
+        try c.encodeIfPresent(pinnedTrackerID, forKey: .pinnedTrackerID)
+        // Or going back to 1.2 would turn alerts on again.
+        var old = encoder.container(keyedBy: OldKeys.self)
+        try old.encode(alertStyle != .off, forKey: .limitAlerts)
+    }
 
     public func noticeSeen() -> Preferences {
         var s = self

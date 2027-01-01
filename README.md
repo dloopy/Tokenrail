@@ -29,8 +29,9 @@ drops from it with the answer in one sentence, then every limit, where this one 
   reading (20 minutes or more), you see `44%+` (at least that much) or `—` (unknown), never an old number posing as today's.
   Once a limit's reset time passes you see `~0%` until someone reads it again, as you may have used it on another device.
 - **Warnings that stay quiet.** When a limit will run out before it resets, or is nearly gone, one line drops
-  from the menu bar for five seconds. It never takes focus, comes once per window, and never for a limit that will
-  last anyway. In a full-screen app you get a notification instead. Prefer notifications, or nothing? That's a setting.
+  from the menu bar for five seconds. It never takes focus, and comes at most twice per window: once when a limit is
+  heading to run out, once when it's nearly gone. In a full-screen app, or when you're away from the Mac, you get a
+  notification instead. Prefer notifications, or nothing? That's a setting.
 - **Where it went.** Claude Code and Codex spend per project folder, including tools that run agents in the
   background.
 - **One liquid shape.** The panel is a single outline with a neck in the menu bar. It swells out of it, and you can

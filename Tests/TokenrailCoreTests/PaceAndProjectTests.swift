@@ -118,14 +118,14 @@ struct LimitAlertTests {
             func session(_ used: Double, resets: Double?) -> QuotaUsage {
                 QuotaUsage(name: "5-hour limit", used: used, resetsAt: resets.map(now.addingTimeInterval), windowMinutes: 300)
             }
-            let long = weekly(used, elapsed: 5)
+            let long = weekly(used, elapsed: 5), clock = WallClock(calendar: utc, locale: Locale(identifier: "en_GB"))
             var alerts = LimitAlerts()
             _ = alerts.evaluate([reading([session(0.95, resets: 60), long])], now: now)
-            return alerts.evaluate([reading([session(0, resets: nil), long])], now: now.addingTimeInterval(120)).filter { $0.kind == .reset }
+            return alerts.evaluate([reading([session(0, resets: nil), long])], now: now.addingTimeInterval(120), clock: clock).filter { $0.kind == .reset }
         }
         #expect(alerts(weekly: 1).isEmpty) // still stopped, so no good news
-        #expect(alerts(weekly: 0.95).map(\.body) == ["Your weekly limit is at 95%, resets in 1d 23h."])
-        #expect(alerts(weekly: 0.4).map(\.body) == ["This limit starts again from zero."])
+        #expect(alerts(weekly: 0.95).map(\.body) == ["Your weekly limit is at 95%, resets Friday at 12:00."])
+        #expect(alerts(weekly: 0.4).map(\.body) == ["It should start again from zero."])
     }
 
     @Test func twoCapsOfTheSameLengthAlertOnceEach() throws {

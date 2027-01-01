@@ -59,6 +59,18 @@ struct ClockTests {
         #expect(us.time(now, now: now).replacingOccurrences(of: "\u{202F}", with: " ") == "8:50 PM")
     }
 
+    /// The Mac's calendar may have 13 months, or count years from elsewhere.
+    @Test(arguments: [Calendar.Identifier.hebrew, .islamicUmmAlQura, .ethiopicAmeteMihret, .buddhist, .japanese, .persian])
+    func datesStayGregorian(_ identifier: Calendar.Identifier) {
+        var calendar = Calendar(identifier: identifier)
+        calendar.timeZone = madrid.calendar.timeZone
+        let clock = WallClock(calendar: calendar, locale: madrid.locale)
+        for days in stride(from: 9.0, to: 380, by: 7) {
+            let date = now.addingTimeInterval(days * 24 * hour)
+            #expect(clock.time(date, now: now) == madrid.time(date, now: now))
+        }
+    }
+
     @Test func theMenuBarUsesShortTimes() {
         let bar = MenuBarSummary.make([reading("Claude Code", [session(0.8)])], currency: .eur, period: .today, now: now, clock: madrid)
         #expect(bar?.text == "80% · out 21:40")
@@ -77,7 +89,7 @@ struct HeadlineTests {
     @Test func runningOut() {
         let line = headline(reading("Claude Code", [session(0.8), weekly(0.4)]), reading("Codex", [session(0.1), weekly(0.3)]))
         #expect(line.text == "Claude Code runs out around 21:40.")
-        #expect(line.detail == "That’s 50m before your 5-hour limit resets. Codex has room.")
+        #expect(line.detail == "At this pace, that’s 50m before your 5-hour limit resets. Codex has room.")
         #expect(line.isWarning)
     }
 
@@ -87,14 +99,14 @@ struct HeadlineTests {
             reading("Codex", [session(0.1), weekly(0.85)]), reading("Codex", [session(0.1), weekly(0, certainty: .unknown)]),
             reading("Codex", [session(0.1)], state: .failed("offline")), reading("Codex", [], spent: 3),
         ] {
-            #expect(headline(claude, other).detail == "That’s 50m before your 5-hour limit resets.")
+            #expect(headline(claude, other).detail == "At this pace, that’s 50m before your 5-hour limit resets.")
         }
         #expect(headline(claude, reading("Codex", [session(0)]), reading("Antigravity", [session(0.2)])).detail.hasSuffix("Codex and Antigravity have room."))
     }
 
     @Test func noReading() {
         let line = headline(reading("Claude Code", [session(0, resetsIn: nil, certainty: .unknown), weekly(0, certainty: .unknown)]))
-        #expect(line.text == "No reading from Claude Code yet.")
+        #expect(line.text == "No current reading from Claude Code.")
         #expect(line.detail == "You’ve used it since the last one. The numbers come back with the next.")
         #expect(!line.isWarning)
     }
@@ -110,6 +122,50 @@ struct HeadlineTests {
         #expect(headline(reading("Claude Code", [fresh, weekly(0.74)])).text == "Nothing runs out before it resets.")
     }
 
+    /// 97% of a week that ends in 4 hours: it lasts, just.
+    private var nearlyFull: QuotaUsage {
+        QuotaUsage(name: "Weekly limit", used: 0.97, resetsAt: now.addingTimeInterval(4 * hour), windowMinutes: 10_080, observedAt: now)
+    }
+
+    @Test func aNearlyFullLimitIsNeverHidden() {
+        var fresh = session(0, resetsIn: nil, seen: 2, certainty: .assumed)
+        fresh.endedAt = now.addingTimeInterval(-600)
+        let reset = headline(reading("Claude", [fresh, nearlyFull]))
+        #expect(!reset.text.contains("fresh") && reset.detail.contains("Claude’s weekly limit: 97%"))
+        let minimum = headline(reading("Claude", [nearlyFull]), reading("Codex", [weekly(0.05, certainty: .atLeast)]))
+        #expect(minimum.text == "Nothing known runs out before it resets." && minimum.sourceID == "Claude")
+        #expect(minimum.detail == "The tightest is Claude’s weekly limit: 97%, resets at 00:50. Codex is at 5% or more.")
+    }
+
+    @Test func anAssumedResetIsNotAReading() {
+        let old = session(0, resetsIn: nil, seen: 30, certainty: .assumed), claude = reading("Claude", [old])
+        #expect(headline(claude).text == "Claude should have room.")
+        #expect(headline(claude).detail == "Its 5-hour limit should have reset. The next reading will confirm it.")
+        #expect(headline(claude, reading("Codex", [old])).text == "Claude and Codex should have room.")
+        #expect(headline(reading("Claude", [old, weekly(0, certainty: .unknown)])).text == "No current reading from Claude.")
+        #expect(headline(reading("Codex", [session(0.8)]), claude).detail.hasSuffix("resets. Claude should have room."))
+    }
+
+    @Test func roomIsOnlyClaimedWhereItWasRead() {
+        let early = session(0.05, resetsIn: 4.9)
+        let line = headline(reading("Codex", [early]), reading("Claude", [weekly(0, certainty: .unknown)]))
+        #expect(line.text == "Codex has room for now." && line.detail.hasSuffix("No current reading from Claude."))
+        let partly = headline(reading("Claude", [early, weekly(0, certainty: .unknown)]))
+        #expect(partly.text == "Claude is at 5%." && partly.detail.hasSuffix("No current reading of Claude’s weekly limit."))
+    }
+
+    @Test func aLimitWithoutAWindowSaysItsLevel() {
+        let line = headline(reading("Antigravity", [QuotaUsage(name: "Gemini 4 Hydrogen", used: 0.99, resetsAt: now.addingTimeInterval(hour))]))
+        #expect(line.text == "Antigravity is at 99%." && line.detail == "That’s its Gemini 4 Hydrogen, resets at 21:50.")
+    }
+
+    @Test func aGapOfSecondsIsJustBefore() {
+        // 2 hours left, and at this pace 30 seconds too few.
+        let left = 2 * hour, elapsed = 3 * hour
+        let used = elapsed / (elapsed + left - 30)
+        #expect(headline(reading("Claude", [session(used, resetsIn: 2)])).detail == "At this pace, that’s just before your 5-hour limit resets.")
+    }
+
     @Test func everythingLasts() {
         let line = headline(reading("Claude Code", [session(0.28), weekly(0.74)]), reading("Codex", [weekly(0.3)]))
         #expect(line.text == "Nothing runs out before it resets.")
@@ -120,7 +176,7 @@ struct HeadlineTests {
     @Test func anUnknownLimitIsNeverCalledFine() {
         let line = headline(reading("Claude Code", [session(0.28), weekly(0.74)]), reading("Codex", [weekly(0, certainty: .unknown)]))
         #expect(line.text == "Nothing known runs out before it resets.")
-        #expect(line.detail.hasSuffix("No reading from Codex."))
+        #expect(line.detail.hasSuffix("No current reading from Codex."))
     }
 
     @Test func aToolWithoutLimitsIsNeverCalledFine() {
@@ -128,7 +184,7 @@ struct HeadlineTests {
         for other in [reading("Claude", []), reading("Claude", [], state: .failed("No logs"))] {
             let line = headline(codex, other)
             #expect(line.text == "Nothing known runs out before it resets.")
-            #expect(line.detail.hasSuffix("No reading from Claude."))
+            #expect(line.detail.hasSuffix("No current reading from Claude."))
         }
     }
 
@@ -151,6 +207,7 @@ struct HeadlineTests {
         #expect(headline(reading("Claude Code", [], spent: 6.1, budget: 12.2)).detail == "That’s 50% of your budget.")
         let month = Headline.make([typical], currency: .eur, period: .last30Days, now: now, clock: madrid)
         #expect(month.text == "€6.10 spent in the last 30 days.")
+        #expect(headline(typical, reading("Codex", [], state: .failed("offline"))).detail == "That’s 50% of a typical day. No current reading from Codex.")
     }
 
     @Test func aLoadingOrFailedSourceDoesntHideARisk() {
@@ -169,7 +226,37 @@ struct WarningTests {
         let risk = reading("Claude", [session(0.78)])
         let due = alerts.evaluate([risk], now: now, clock: madrid)
         #expect(due.map(\.line) == [headline(risk).text])
-        #expect(alerts.evaluate([risk], now: now, clock: madrid).isEmpty) // once per window
+        #expect(alerts.evaluate([risk], now: now, clock: madrid).isEmpty) // once
+    }
+
+    @Test func theSecondWarningSaysHowFarItGot() {
+        var alerts = LimitAlerts()
+        _ = alerts.evaluate([reading("Claude", [session(0.78)])], now: now, clock: madrid)
+        let due = alerts.evaluate([reading("Claude", [session(0.9)])], now: now, clock: madrid)
+        #expect(due.map(\.line) == ["Claude is at 90% and runs out around 21:12."])
+        #expect(due.map(\.body) == ["Runs out around 21:12, resets at 22:30."])
+    }
+
+    /// A warning nobody saw waits, and then says what's true by then.
+    @Test func aHeldWarningIsBroughtUpToDate() throws {
+        var alerts = LimitAlerts()
+        let first = try #require(alerts.evaluate([reading("Claude", [session(0.78)])], now: now, clock: madrid).first)
+        #expect(LimitAlerts.updated(first, [reading("Claude", [session(0.8)])], now: now, clock: madrid)?.line == "Claude runs out around 21:40.")
+        #expect(LimitAlerts.updated(first, [reading("Claude", [session(0.1)])], now: now, clock: madrid) == nil)
+        #expect(LimitAlerts.updated(first, [], now: now, clock: madrid) == nil)
+    }
+
+    @Test func thePanelKnowsWhichWarningItShows() {
+        let line = headline(reading("Claude", [session(0.8), weekly(0.4)]))
+        #expect(line.limit == "5-hour limit" && line.sourceID == "Claude")
+    }
+
+    @Test func theFullestModelsComeFirst() {
+        func model(_ name: String, _ used: Double) -> QuotaUsage { QuotaUsage(name: name, used: used, resetsAt: now.addingTimeInterval(hour)) }
+        let models = reading("Antigravity", [model("A", 0), model("B", 0.2), model("C", 0), model("D", 0.1), model("E", 1)])
+        #expect(models.bars(besides: nil).map(\.name) == ["E", "B", "D", "A", "C"])
+        #expect(reading("Claude", [session(0.1), weekly(0.9)]).bars(besides: "5-hour limit").map(\.name) == ["Weekly limit"])
+        #expect(reading("Claude", [session(0.1), weekly(0.9)]).bars(besides: nil).map(\.name) == ["5-hour limit", "Weekly limit"])
     }
 
     @Test func modelNamesKeepTheirCapitals() {
@@ -177,7 +264,7 @@ struct WarningTests {
         var alerts = LimitAlerts()
         let due = alerts.evaluate([reading("Antigravity", [quota])], now: now, clock: madrid)
         #expect(due.map(\.line) == ["Antigravity is at 95% of its Gemini 4 Hydrogen."])
-        #expect(headline(reading("Antigravity", [quota])).detail.contains("Gemini 4 Hydrogen: 95%"))
+        #expect(headline(reading("Antigravity", [quota])).detail.hasPrefix("That’s its Gemini 4 Hydrogen, "))
     }
 
     @Test func onlyAMeasuredLevelFillsTheRing() {
@@ -259,9 +346,9 @@ struct LimitChartTests {
         let out = try #require(chart.runsOutAt)
         #expect(abs(out.timeIntervalSince(now) - 50 * 60) < 1)
         func level(_ hours: Double) -> LimitChart.Level { chart.level(at: now.addingTimeInterval(hours * hour)) }
-        #expect(abs(level(-1.5).used - 0.4) < 1e-9)
+        #expect(abs((level(-1.5).used ?? 0) - 0.4) < 1e-9)
         #expect(level(0) == LimitChart.Level(used: 0.8, isUsedUp: false))
-        #expect(abs(level(25.0 / 60).used - 0.9) < 1e-3 && !level(25.0 / 60).isUsedUp)
+        #expect(abs((level(25.0 / 60).used ?? 0) - 0.9) < 1e-3 && !level(25.0 / 60).isUsedUp)
         #expect(level(1.2) == LimitChart.Level(used: 1, isUsedUp: true))
     }
 
@@ -278,11 +365,47 @@ struct LimitChartTests {
         #expect(chart.measured.last == LimitPoint(at: now.addingTimeInterval(-hour), used: 0.5))
     }
 
+    /// The chart once said "93% or more" for what was read as 80%.
+    @Test func aMinimumIsNeverInflated() throws {
+        let chart = try #require(LimitChart.make(session(0.8, seen: 1, certainty: .atLeast), points: [], now: now))
+        #expect(chart.held == LimitPoint(at: now, used: 0.8))
+        #expect(chart.level(at: now).used == 0.8 && chart.level(at: now.addingTimeInterval(-0.5 * hour)).used == 0.8)
+        #expect(chart.runsOutAt.map { $0 > now } == true)
+    }
+
+    @Test func withoutAForecastTheFutureIsUnknown() throws {
+        let chart = try #require(LimitChart.make(session(0.05, resetsIn: 4.9), points: [], now: now))
+        #expect(chart.projected == nil && chart.level(at: now).used == 0.05)
+        #expect(chart.level(at: now.addingTimeInterval(hour)) == LimitChart.Level(used: nil, isUsedUp: false))
+    }
+
     @Test func chartsTheLimitAtRiskElseTheShortest() {
         #expect(reading("a", [session(0.1), weekly(0.9)]).chartedQuota(now: now)?.name == "Weekly limit")
         #expect(reading("a", [weekly(0.5), session(0.1)]).chartedQuota(now: now)?.name == "5-hour limit")
         #expect(reading("a", [session(0, certainty: .unknown), weekly(0.5)]).chartedQuota(now: now)?.name == "Weekly limit")
         #expect(reading("a", []).chartedQuota(now: now) == nil)
+    }
+}
+
+@Suite("Settings a previous version can read")
+struct RollbackTests {
+    @Test(arguments: [(AlertStyle.off, false), (.drop, true), (.notification, true)])
+    func alertsStayOff(_ style: AlertStyle, _ old: Bool) throws {
+        var settings = Preferences()
+        settings.alertStyle = style
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        #expect(json["limitAlerts"] as? Bool == old)
+    }
+
+    /// The encoder is written by hand: a forgotten key would lose a setting.
+    @Test func everySettingIsWritten() throws {
+        let settings = Preferences()
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        let fields = Set(Mirror(reflecting: settings).children.compactMap(\.label)).subtracting(["pinnedTrackerID"]) // nil by default
+        #expect(fields.isSubset(of: json.keys))
+        var pinned = settings
+        pinned.pinnedTrackerID = "x"
+        #expect(try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(pinned)) == pinned)
     }
 }
 

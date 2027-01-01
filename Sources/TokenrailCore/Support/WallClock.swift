@@ -1,13 +1,16 @@
 import Foundation
 
 /// Turns moments into the time you'd read on a clock: "21:40", "Sunday 07:00".
-/// Hours follow the Mac's region. Day names are in English, like the app.
+/// Hours follow the Mac's region. Dates are Gregorian and in English, like the
+/// app, whatever calendar the Mac uses: others have 13 months or other years.
 public struct WallClock: Sendable {
     public var calendar: Calendar
     public var locale: Locale
 
     public init(calendar: Calendar, locale: Locale) {
-        self.calendar = calendar
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        self.calendar = gregorian
         self.locale = locale
     }
 

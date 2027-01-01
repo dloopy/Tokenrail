@@ -72,6 +72,8 @@ design goal is that neither can leak, whether through the app, its files, or its
   are dropped when it resets.
 - `limit-alerts.json` (0600) holds limit names, levels and reset times. Notifications are local, and their text
   contains only a tool name, a limit and times, never project names.
+- To tell whether anyone would see a warning, Tokenrail asks macOS if the screen is on and unlocked and how long ago
+  the last input was. It never sees the input itself, and keeps none of this.
 
 ## Process
 

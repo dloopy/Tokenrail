@@ -20,6 +20,11 @@ final class DropState {
     var neck: ClosedRange<CGFloat>?
     var barHeight: CGFloat = 33
     var bodyHeight: CGFloat = 0
+    /// What the content needs, and what the screen has room for. Beyond that
+    /// it scrolls.
+    var contentHeight: CGFloat = 0
+    var maxBodyHeight: CGFloat = .infinity
+    var visibleHeight: CGFloat { min(contentHeight, maxBodyHeight) }
     /// The body's height once it has settled.
     var settledHeight: CGFloat = 1
     /// What the menu bar item says, drawn again on the neck that covers it.
@@ -50,7 +55,7 @@ struct DropView: View {
         ZStack(alignment: .topLeading) {
             shape.fill(Theme.surface)
                 .overlay(shape.stroke(Theme.hairline, lineWidth: 1).mask(Rectangle().padding(.top, state.barHeight)))
-                .shadow(color: .black.opacity(state.mode == .closed ? 0 : 0.34), radius: 22, y: 12)
+                .shadow(color: .black.opacity(state.mode == .closed && !reduceMotion ? 0 : 0.34), radius: 22, y: 12)
                 .contentShape(shape)
                 .onTapGesture { if case .note = state.mode { onOpen() } }
 
@@ -63,17 +68,19 @@ struct DropView: View {
                 case .note(let text):
                     Text(text)
                         .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.primaryText)
-                        .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 16)
+                        .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center).padding(.horizontal, 16)
                         .frame(width: DropState.bodyWidth, height: DropState.noteHeight)
                         .allowsHitTesting(false)
                         .transition(content)
                 case .open:
-                    DropContent(model: model, state: state, onSettings: onSettings)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background(GeometryReader { geo in
-                            Color.clear.onChange(of: geo.size.height) { _, height in onResize(height) }
-                        })
-                        .transition(content)
+                    Group {
+                        if state.contentHeight > state.maxBodyHeight {
+                            ScrollView { openContent }.frame(height: state.maxBodyHeight)
+                        } else {
+                            openContent
+                        }
+                    }
+                    .transition(content)
                 }
             }
             .frame(width: DropState.bodyWidth, alignment: .top)
@@ -96,10 +103,18 @@ struct DropView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // The neck covers the menu bar item, so it goes as the body arrives.
-        .animation(state.mode == .closed ? .easeOut(duration: 0.1).delay(reduceMotion ? 0 : 0.12) : .easeOut(duration: 0.05)) {
+        .animation(state.mode == .closed ? .easeOut(duration: 0.1).delay(reduceMotion ? 0 : 0.12) : .easeOut(duration: reduceMotion ? 0.16 : 0.05)) {
             $0.opacity(state.mode == .closed ? 0 : 1)
         }
         .environment(\.colorScheme, .dark)
+    }
+
+    private var openContent: some View {
+        DropContent(model: model, state: state, onSettings: onSettings)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(GeometryReader { geo in
+                Color.clear.onChange(of: geo.size.height) { _, height in onResize(height) }
+            })
     }
 
     private var outline: DropShape {
@@ -204,7 +219,7 @@ struct DropContent: View {
                 .font(.system(size: 13))
             }
 
-            if model.settings.showsMoveNotice {
+            if model.settings.showsMoveNotice, !model.settings.showsRail {
                 divider
                 Text("Tokenrail now lives in the menu bar, so the rail on the screen edge is off. You can turn it back on in Settings.")
                     .font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
@@ -292,10 +307,12 @@ private struct SourceDetail: View {
     let clock: WallClock
     let trail: LimitTrail
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let maxBars = 4
 
     var body: some View {
         let quota = reading.chartedQuota(now: now)
         let chart = quota.flatMap { LimitChart.make($0, points: trail.points(source: reading.id, limit: $0.name), now: now) }
+        let bars = reading.bars(besides: chart == nil ? nil : quota?.name)
         VStack(alignment: .leading, spacing: 13) {
             if let quota, let chart {
                 VStack(spacing: 7) {
@@ -304,7 +321,10 @@ private struct SourceDetail: View {
                         .id(reading.id + quota.name)
                 }
             }
-            ForEach(reading.quotas.filter { chart == nil || $0.name != quota?.name }.prefix(4)) { bar($0) }
+            ForEach(bars.prefix(Self.maxBars)) { bar($0) }
+            if bars.count > Self.maxBars {
+                Text("\(bars.count - Self.maxBars) more").font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
+            }
             if let note { Text(note).font(.system(size: 13)).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true) }
             if reading.hasCost, reading.state == .ready {
                 row(reading.isQuota ? "At API prices" : "Spent", Format.money(reading.spent, currency: currency), period.title, isQuiet: reading.isQuota)
