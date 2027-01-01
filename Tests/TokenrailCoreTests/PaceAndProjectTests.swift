@@ -4,6 +4,11 @@ import Testing
 
 private let now = ISOTimestamp.parse("2026-12-16T12:00:00Z")!
 private let week = 10_080
+private let utc: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return calendar
+}()
 
 /// A weekly limit `elapsed` days into its window.
 private func weekly(_ used: Double, elapsed: Double, observedAt: Date? = nil, certainty: QuotaUsage.Certainty = .current) -> QuotaUsage {
@@ -64,8 +69,8 @@ struct PaceTests {
         let safe = weekly(0.85, elapsed: 6.9)
         let risky = QuotaUsage(name: "5-hour limit", used: 0.6, resetsAt: now.addingTimeInterval(3 * 3_600), windowMinutes: 300)
         #expect([safe, risky].mostUrgent(now: now)?.name == "5-hour limit")
-        let bar = MenuBarSummary.make([reading([safe, risky])], currency: .eur, period: .today, now: now)
-        #expect(bar?.text == "60% · out in 1h 20m")
+        let bar = MenuBarSummary.make([reading([safe, risky])], currency: .eur, period: .today, now: now, clock: WallClock(calendar: utc, locale: Locale(identifier: "en_GB")))
+        #expect(bar?.text == "60% · out 13:20")
     }
 
     @Test func menuBarFallsBackToMoney() {
@@ -205,6 +210,6 @@ struct ProjectTests {
 
     @Test func newPreferencesDefaultOnForOldFiles() throws {
         let prefs = try JSONDecoder().decode(Preferences.self, from: Data(#"{"dataMode":"live"}"#.utf8))
-        #expect(prefs.menuBarDetail && prefs.limitAlerts)
+        #expect(prefs.menuBarDetail && prefs.alertStyle == .drop)
     }
 }

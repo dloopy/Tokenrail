@@ -83,6 +83,13 @@ public enum RingDisplay: String, Codable, CaseIterable, Sendable {
     case percent, moneyAndPercent, tokens
 }
 
+/// How a limit that won't last is announced.
+public enum AlertStyle: String, Codable, CaseIterable, Sendable {
+    /// A small drop from the menu bar, or a notification when that's hidden.
+    case drop
+    case notification, off
+}
+
 public enum DataMode: String, Codable, CaseIterable, Sendable {
     case demo, manual, live
 }
@@ -195,8 +202,12 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var launchAtLogin: Bool
     /// Show the most urgent limit next to the menu bar icon (Live mode).
     public var menuBarDetail: Bool
-    /// Notify when a plan limit is about to run out, and when it resets.
-    public var limitAlerts: Bool
+    /// How to say that a plan limit is about to run out.
+    public var alertStyle: AlertStyle
+    /// The rail on the right screen edge, besides the menu bar panel.
+    public var showsRail: Bool
+    /// Updated from a version whose home was the rail: say once where it went.
+    public var showsMoveNotice: Bool
     /// Vertical centre of the rail, 0 (top) … 1 (bottom).
     public var railPosition: Double
     public var pinnedTrackerID: String?
@@ -212,7 +223,8 @@ public struct Preferences: Codable, Equatable, Sendable {
         hotKeyEnabled: Bool = true,
         launchAtLogin: Bool = false,
         menuBarDetail: Bool = true,
-        limitAlerts: Bool = true,
+        alertStyle: AlertStyle = .drop,
+        showsRail: Bool = false,
         railPosition: Double = 0.5,
         pinnedTrackerID: String? = nil
     ) {
@@ -227,7 +239,9 @@ public struct Preferences: Codable, Equatable, Sendable {
         self.hotKeyEnabled = hotKeyEnabled
         self.launchAtLogin = launchAtLogin
         self.menuBarDetail = menuBarDetail
-        self.limitAlerts = limitAlerts
+        self.alertStyle = alertStyle
+        self.showsRail = showsRail
+        showsMoveNotice = false
         self.railPosition = railPosition
         self.pinnedTrackerID = pinnedTrackerID
     }
@@ -248,9 +262,22 @@ public struct Preferences: Codable, Equatable, Sendable {
         hotKeyEnabled = (try? c.decode(Bool.self, forKey: .hotKeyEnabled)) ?? d.hotKeyEnabled
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         menuBarDetail = (try? c.decode(Bool.self, forKey: .menuBarDetail)) ?? d.menuBarDetail
-        limitAlerts = (try? c.decode(Bool.self, forKey: .limitAlerts)) ?? d.limitAlerts
+        // Up to 1.2 alerts were on or off, and there was always a rail.
+        let old = try decoder.container(keyedBy: OldKeys.self)
+        let hadAlerts = (try? old.decode(Bool.self, forKey: .limitAlerts)) ?? true
+        alertStyle = (try? c.decode(AlertStyle.self, forKey: .alertStyle)) ?? (hadAlerts ? .drop : .off)
+        showsRail = (try? c.decode(Bool.self, forKey: .showsRail)) ?? d.showsRail
+        showsMoveNotice = (try? c.decode(Bool.self, forKey: .showsMoveNotice)) ?? !c.contains(.showsRail)
         railPosition = (try? c.decode(Double.self, forKey: .railPosition)) ?? d.railPosition
         pinnedTrackerID = try? c.decodeIfPresent(String.self, forKey: .pinnedTrackerID)
+    }
+
+    private enum OldKeys: String, CodingKey { case limitAlerts }
+
+    public func noticeSeen() -> Preferences {
+        var s = self
+        s.showsMoveNotice = false
+        return s
     }
 
     /// Returns a copy that is safe to render: finite numbers, bounded ranges,
@@ -279,7 +306,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         s.demoRateMultiplier = finite(demoRateMultiplier, 0.1, 1_000, 10)
         s.railPosition = finite(railPosition, 0, 1, 0.5)
         // A pinned card keeps the rail open, so it must be one that shows.
-        if let pinned = pinnedTrackerID, !s.visibleTrackers.contains(where: { $0.id == pinned }) {
+        if let pinned = pinnedTrackerID, !showsRail || !s.visibleTrackers.contains(where: { $0.id == pinned }) {
             s.pinnedTrackerID = nil
         }
         s.schemaVersion = Preferences.currentSchema

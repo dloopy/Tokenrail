@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Demo and manual numbers aren't worth interrupting anyone for.
     private func wantsAlerts(_ settings: Preferences) -> Bool {
-        settings.limitAlerts && settings.dataMode == .live
+        settings.alertStyle != .off && settings.dataMode == .live
     }
 
     private func readingsUpdated() {

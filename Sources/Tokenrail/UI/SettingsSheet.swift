@@ -125,18 +125,44 @@ private struct SidebarTab: View {
 
             group("Behavior") {
                 VStack(spacing: 12) {
-                    Toggle(isOn: $model.draft.autoHide) { rowLabel("Tuck into the edge", "Reveal by touching the right edge") }
                     Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", model.isHotKeyTaken ? "Another app already uses it" : "Show or hide from anywhere") }
                     if model.draft.dataMode == .live {
                         Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Usage in the menu bar", "The limit most likely to stop you, or your spend") }
-                        Toggle(isOn: $model.draft.limitAlerts) { rowLabel("Limit alerts", "When a limit will run out early, and when it resets") }
                     }
                     Toggle(isOn: $model.draft.launchAtLogin) { rowLabel("Open at login", nil) }
+                    Toggle(isOn: $model.draft.showsRail) { rowLabel("Rail on the screen edge", "Rings that slide out from the right edge") }
+                    if model.draft.showsRail {
+                        Toggle(isOn: $model.draft.autoHide) { rowLabel("Tuck into the edge", "Reveal by touching the right edge") }
+                    }
                 }
                 .toggleStyle(PillToggleStyle())
             }
+
+            if model.draft.dataMode == .live {
+                group("When a limit won’t last") {
+                    PillPicker(options: AlertStyle.allCases, selection: $model.draft.alertStyle) {
+                        switch $0 {
+                        case .drop: "Drop"
+                        case .notification: "Notification"
+                        case .off: "Off"
+                        }
+                    }
+                    Text(alertExplanation)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion), value: model.draft.dataMode)
+    }
+
+    private var alertExplanation: String {
+        switch model.draft.alertStyle {
+        case .drop: "A line drops from the menu bar for a few seconds, once per limit. When the menu bar is hidden you get a notification."
+        case .notification: "A macOS notification, once per limit."
+        case .off: "The menu bar still shows when it runs out."
+        }
     }
 
     private var explanation: String {

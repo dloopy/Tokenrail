@@ -118,14 +118,15 @@ public struct MenuBarSummary: Equatable, Sendable {
     /// The limit most likely to stop you or, without plan limits, what you
     /// spent in the period. `nil` until something has loaded. Limits nobody has
     /// read stay a "—": money in their place would look like a level.
-    public static func make(_ readings: [TrackerReading], currency: CurrencyCode, period: UsagePeriod, now: Date = Date()) -> MenuBarSummary? {
+    public static func make(
+        _ readings: [TrackerReading], currency: CurrencyCode, period: UsagePeriod, now: Date = Date(), clock: WallClock = .current
+    ) -> MenuBarSummary? {
         let limited = readings.filter(\.hasLevel)
         if let quota = limited.flatMap(\.quotas).mostUrgent(now: now),
            let owner = limited.first(where: { $0.quotas.contains(quota) }) {
             var text = quota.percentText
             if case .runsOut(let date) = quota.forecast(now: now) {
-                let left = Format.countdown(to: date, now: now)
-                text += left == "now" ? " · almost out" : " · out in \(left)"
+                text += date.timeIntervalSince(now) < 60 ? " · almost out" : " · out \(clock.short(date, now: now))"
             }
             let pace = quota.paceText(now: now).map { ". \($0)" } ?? ""
             return MenuBarSummary(text: text, fraction: quota.used, detail: "\(owner.title) \(quota.name): \(quota.percentText) used\(pace)")

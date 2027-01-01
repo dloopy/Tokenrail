@@ -82,7 +82,7 @@ struct PricingTests {
     }
 
     @Test func hiddenTrackersCantBePinned() {
-        var prefs = Preferences(pinnedTrackerID: "google")
+        var prefs = Preferences(showsRail: true, pinnedTrackerID: "google")
         #expect(prefs.sanitized().pinnedTrackerID == "google")
         prefs.trackers[2].isVisible = false
         #expect(prefs.sanitized().pinnedTrackerID == nil)

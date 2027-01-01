@@ -24,6 +24,8 @@ public struct QuotaUsage: Identifiable, Equatable, Sendable {
     /// 0 … 1 share of the allowance already used.
     public var used: Double
     public var resetsAt: Date?
+    /// When the window it was read in ended, if it has.
+    public var endedAt: Date?
     /// Length of the window, when the source reports it.
     public var windowMinutes: Int?
     /// When the level was measured; `nil` means just now.
@@ -212,6 +214,7 @@ public struct PlanLimits: Codable, Equatable, Sendable {
             if window.end <= time {
                 quota.used = 0
                 quota.resetsAt = nil
+                quota.endedAt = Date(timeIntervalSince1970: window.end)
                 quota.certainty = activity > window.end ? .unknown : .assumed
             } else if activity > window.observedAt + Self.reportingDelay {
                 // "At least 0%" is no information.
