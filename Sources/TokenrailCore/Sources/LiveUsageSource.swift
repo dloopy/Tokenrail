@@ -73,6 +73,9 @@ public struct LiveUsageSource: UsageSource {
             let history = DateInterval(start: calendar.date(byAdding: .day, value: -30, to: today) ?? today, end: today.addingTimeInterval(-1))
             sample.typicalDailyUSD = Self.typicalDay(await store.buckets(kind: kind, in: history), tracker: tracker, calendar: calendar)
             sample.quotas = quotas
+            if let start = quotas.compactMap(\.windowStart).min() {
+                sample.activity = Self.activity(await store.buckets(kind: kind, in: DateInterval(start: min(start, now), end: now)), tracker: tracker)
+            }
             return .sample(sample)
 
         case .antigravity:
@@ -119,6 +122,18 @@ public struct LiveUsageSource: UsageSource {
         let active = byDay.values.filter { $0 > 0.005 }
         guard !active.isEmpty else { return nil }
         return active.reduce(0, +) / Double(active.count)
+    }
+
+    static func activity(_ buckets: [UsageBucket], tracker: Tracker) -> [ActivitySlice] {
+        struct Key: Hashable { var quarter: Int32, project: String }
+        let fallback = tracker.rates.sanitized()
+        var spent: [Key: Double] = [:]
+        for bucket in buckets {
+            spent[Key(quarter: bucket.quarter, project: bucket.project ?? "Unknown"), default: 0] +=
+                (PriceBook.rates(forModel: bucket.model) ?? fallback).cost(of: bucket.tokens)
+        }
+        return spent.map { ActivitySlice(quarter: $0.key.quarter, project: $0.key.project, spent: $0.value) }
+            .sorted { ($0.quarter, $0.project) < ($1.quarter, $1.project) }
     }
 
     /// Prices log buckets: published model rates first, tracker rates otherwise.

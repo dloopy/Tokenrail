@@ -246,17 +246,35 @@ struct WarningTests {
         #expect(LimitAlerts.updated(first, [], now: now, clock: madrid) == nil)
     }
 
+    @Test func aWarningNamesWhoHasRoom() {
+        func second(_ others: TrackerReading...) -> LimitAlerts.Alternative? {
+            var alerts = LimitAlerts()
+            return alerts.evaluate([reading("Claude", [session(0.78)])] + others, now: now, clock: madrid).first?.alternative
+        }
+        let codex = reading("Codex", [session(0.1), weekly(0.3)])
+        #expect(second(codex) == LimitAlerts.Alternative(sourceID: "Codex", text: "Codex has room · 30% used"))
+        // The one with the most room, going by its tightest limit.
+        #expect(second(codex, reading("Antigravity", [session(0.2)]))?.sourceID == "Antigravity")
+        // Read beats assumed, and a guess never comes with a number.
+        let assumed = reading("Gemini", [session(0, resetsIn: nil, certainty: .assumed)])
+        #expect(second(codex, assumed)?.sourceID == "Codex")
+        #expect(second(assumed)?.text == "Gemini should have room")
+        #expect(second(reading("Codex", [session(0.1), weekly(0, certainty: .unknown)])) == nil)
+        #expect(second(reading("Codex", [session(0.79)])) == nil && second() == nil)
+    }
+
     @Test func thePanelKnowsWhichWarningItShows() {
         let line = headline(reading("Claude", [session(0.8), weekly(0.4)]))
         #expect(line.limit == "5-hour limit" && line.sourceID == "Claude")
     }
 
-    @Test func theFullestModelsComeFirst() {
+    @Test func limitsKeepTheirPlace() {
         func model(_ name: String, _ used: Double) -> QuotaUsage { QuotaUsage(name: name, used: used, resetsAt: now.addingTimeInterval(hour)) }
         let models = reading("Antigravity", [model("A", 0), model("B", 0.2), model("C", 0), model("D", 0.1), model("E", 1)])
-        #expect(models.bars(besides: nil).map(\.name) == ["E", "B", "D", "A", "C"])
-        #expect(reading("Claude", [session(0.1), weekly(0.9)]).bars(besides: "5-hour limit").map(\.name) == ["Weekly limit"])
-        #expect(reading("Claude", [session(0.1), weekly(0.9)]).bars(besides: nil).map(\.name) == ["5-hour limit", "Weekly limit"])
+        #expect(models.limits(showing: nil, atMost: 4) == [model("E", 1), model("B", 0.2), model("D", 0.1), model("A", 0)])
+        // The shortest window first, however full.
+        #expect(reading("Claude", [weekly(0.9), session(0.1)]).limits(showing: nil, atMost: 4).map(\.name) == ["5-hour limit", "Weekly limit"])
+        #expect(reading("Claude", [weekly(0.9), session(0.1)]).limits(showing: "Weekly limit", atMost: 1).map(\.name) == ["Weekly limit"])
     }
 
     @Test func modelNamesKeepTheirCapitals() {
@@ -379,11 +397,44 @@ struct LimitChartTests {
         #expect(chart.level(at: now.addingTimeInterval(hour)) == LimitChart.Level(used: nil, isUsedUp: false))
     }
 
-    @Test func chartsTheLimitAtRiskElseTheShortest() {
-        #expect(reading("a", [session(0.1), weekly(0.9)]).chartedQuota(now: now)?.name == "Weekly limit")
-        #expect(reading("a", [weekly(0.5), session(0.1)]).chartedQuota(now: now)?.name == "5-hour limit")
-        #expect(reading("a", [session(0, certainty: .unknown), weekly(0.5)]).chartedQuota(now: now)?.name == "Weekly limit")
-        #expect(reading("a", []).chartedQuota(now: now) == nil)
+    /// The same limit as the number under the ring and in the menu bar.
+    @Test func chartsTheLimitTheNumberIsAbout() {
+        func charted(_ quotas: [QuotaUsage], _ choice: String? = nil) -> String? { reading("a", quotas).chartedQuota(preferring: choice, now: now)?.name }
+        #expect(charted([session(0.1), weekly(0.3)]) == "Weekly limit")
+        #expect(charted([session(0.8), weekly(0.3)]) == "5-hour limit")
+        #expect(charted([session(0.1), weekly(0.3)], "5-hour limit") == "5-hour limit")
+        #expect(charted([session(0, certainty: .unknown), weekly(0.5)], "5-hour limit") == "Weekly limit")
+        #expect(charted([session(0, resetsIn: nil, certainty: .assumed)]) == nil && charted([]) == nil)
+        #expect(session(0.1).windowLabel == "5-hour" && weekly(0.1).windowLabel == "weekly")
+        #expect(QuotaUsage(name: "Gemini 4 Hydrogen", used: 0, resetsAt: nil).windowLabel == nil)
+    }
+
+    @Test func aStretchOfTheChart() throws {
+        let five = try #require(LimitChart.make(session(0.5), points: [], now: now)) // 17:30 to 22:30, now 20:50
+        let at = five.start.addingTimeInterval(1.2 * hour)
+        #expect(five.stretch(at: at) == DateInterval(start: five.start.addingTimeInterval(hour), duration: hour / 2))
+        #expect(five.stretch(at: now.addingTimeInterval(60)) == nil)
+        let week = try #require(LimitChart.make(weekly(0.5), points: [], now: now))
+        #expect(week.stretch(at: week.start.addingTimeInterval(30 * hour)) == DateInterval(start: week.start.addingTimeInterval(24 * hour), duration: 24 * hour))
+    }
+
+    @Test func projectsOfAStretch() {
+        var source = reading("Claude", [session(0.5)])
+        let start = now.addingTimeInterval(-2 * hour)
+        func slice(_ minutes: Double, _ project: String, _ spent: Double) -> ActivitySlice {
+            ActivitySlice(quarter: UsageBucket.quarter(at: start.timeIntervalSince1970 + minutes * 60), project: project, spent: spent)
+        }
+        source.activity = [slice(0, "web", 3), slice(15, "app", 1), slice(30, "web", 5), slice(60, "late", 1)]
+        func lines(_ from: Double, _ to: Double, limit: Int = 3) -> [String] {
+            ReadingBuilder.projects(of: source, in: DateInterval(start: start.addingTimeInterval(from * 60), end: start.addingTimeInterval(to * 60)), limit: limit)
+                .map { "\($0.name) \(Format.percent($0.share))" }
+        }
+        #expect(lines(0, 30) == ["web 75%", "app 25%"])
+        #expect(lines(0, 600) == ["web 80%", "app 10%", "late 10%"])
+        #expect(lines(0, 600, limit: 1) == ["web 80%", "2 more 20%"])
+        #expect(lines(90, 120).isEmpty)
+        // Neighbouring stretches never count a quarter of an hour twice.
+        #expect(lines(3, 33) == ["web 75%", "app 25%"] && lines(33, 63) == ["web 100%"])
     }
 }
 

@@ -7,14 +7,25 @@ import TokenrailCore
 final class DropState {
     enum Mode: Equatable {
         case closed
-        /// One sentence, for a few seconds.
-        case note(String)
+        /// A warning, for a few seconds.
+        case note(Note)
         case open
+    }
+
+    struct Note: Equatable {
+        var text: String
+        /// Who could take over, and its logo.
+        var alternative: String?
+        var provider: Provider?
     }
 
     var mode = Mode.closed
     /// The source whose details show. `nil` follows the sentence.
-    var selectedID: String?
+    var selectedID: String? { willSet { inspected = nil } }
+    /// The limit to chart, per source, if not the one its number is about.
+    var charted: [String: String] = [:] { willSet { inspected = nil } }
+    /// The moment pointed at on the chart. The projects below follow it.
+    var inspected: Date?
     /// In the panel's own coordinates.
     var bodyX: CGFloat = 0
     var neck: ClosedRange<CGFloat>?
@@ -35,7 +46,6 @@ final class DropState {
     var inset: CGFloat = 0
 
     static let bodyWidth: CGFloat = 348
-    static let noteHeight: CGFloat = 52
     /// Without a neck the body floats a little below the bar.
     var top: CGFloat { neck == nil ? barHeight + 6 : barHeight }
 }
@@ -65,11 +75,9 @@ struct DropView: View {
                 switch state.mode {
                 case .closed:
                     EmptyView()
-                case .note(let text):
-                    Text(text)
-                        .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.primaryText)
-                        .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center).padding(.horizontal, 16)
-                        .frame(width: DropState.bodyWidth, height: DropState.noteHeight)
+                case .note(let note):
+                    NoteContent(note: note)
+                        .frame(width: DropState.bodyWidth)
                         .allowsHitTesting(false)
                         .transition(content)
                 case .open:
@@ -132,6 +140,26 @@ struct DropView: View {
     }
 }
 
+/// What's wrong and, under it, what you can do about it.
+struct NoteContent: View {
+    let note: DropState.Note
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(note.text)
+                .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.primaryText)
+                .lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if let alternative = note.alternative {
+                HStack(spacing: 5) {
+                    if let provider = note.provider { ProviderGlyph(provider: provider, tint: Theme.secondaryText).frame(width: 11, height: 11) }
+                    Text(alternative).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.secondaryText).lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 15)
+    }
+}
+
 /// The menu bar ring, as `AppDelegate` draws it for the item itself.
 private struct ItemRing: View {
     let fraction: Double
@@ -151,8 +179,8 @@ private struct ItemRing: View {
 
 // MARK: - Content
 
-/// The answer first, then every source, one of them in detail, and where the
-/// spend went.
+/// The answer first, then every source, and one of them in detail: its limits
+/// and where its spend went.
 struct DropContent: View {
     let model: AppModel
     @Bindable var state: DropState
@@ -160,7 +188,6 @@ struct DropContent: View {
     var onSettings: () -> Void = {}
 
     static let padding: CGFloat = 20
-    static let maxProjects = 3
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in content(now: Date()) }
@@ -172,7 +199,6 @@ struct DropContent: View {
         let line = Headline.make(readings, currency: shown.currency.code, period: shown.period, now: now, clock: clock)
         let id = state.selectedID ?? line.sourceID
         let selected = readings.first { $0.id == id } ?? readings.first
-        let projects = ReadingBuilder.projects(readings, limit: Self.maxProjects)
 
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
@@ -183,7 +209,7 @@ struct DropContent: View {
                 }
                 .kerning(-0.2).foregroundStyle(Theme.primaryText)
                 .accessibilityAddTraits(.isHeader)
-                let detail = shown.dataMode == .live ? line.detail : "\(shown.dataMode == .demo ? "These are sample numbers" : "From the token mix you entered"). Choose Live feed in Settings for real usage."
+                let detail = shown.dataMode == .live ? line.detail : "\(shown.dataMode == .demo ? "These are sample numbers" : "From the token mix you entered"). Turn on real usage in Settings."
                 if !detail.isEmpty { Text(detail).font(.system(size: 13)).foregroundStyle(Theme.secondaryText) }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -191,7 +217,7 @@ struct DropContent: View {
             if readings.count > 1 {
                 HStack(spacing: 6) {
                     ForEach(readings) { reading in
-                        SourceButton(reading: reading, currency: shown.currency.code, now: now, isSelected: reading.id == selected?.id, ring: readings.count > 3 ? 46 : 62) {
+                        SourceButton(reading: reading, quota: reading.numbered(preferring: state.charted[reading.id], now: now), currency: shown.currency.code, isSelected: reading.id == selected?.id, ring: readings.count > 3 ? 46 : 62) {
                             state.selectedID = reading.id
                         }
                     }
@@ -201,32 +227,18 @@ struct DropContent: View {
             }
 
             if let selected {
-                SourceDetail(reading: selected, currency: shown.currency.code, period: shown.period, now: now, clock: clock, trail: model.trail)
+                SourceDetail(reading: selected, currency: shown.currency.code, period: shown.period, now: now, clock: clock, trail: model.trail, state: state)
                     .padding(.top, 14)
             }
 
-            if !projects.isEmpty {
-                divider
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Where it went").fontWeight(.semibold).foregroundStyle(Theme.primaryText)
-                        Spacer(minLength: 8)
-                        Text(shown.period.title).foregroundStyle(Theme.secondaryText)
-                    }
-                    ForEach(projects) { ProjectRow(project: $0, currency: shown.currency.code, size: 13) }
-                        .foregroundStyle(Theme.primaryText)
-                }
-                .font(.system(size: 13))
-            }
-
             if model.settings.showsMoveNotice, !model.settings.showsRail {
-                divider
+                PanelDivider()
                 Text("Tokenrail now lives in the menu bar, so the rail on the screen edge is off. You can turn it back on in Settings.")
                     .font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            divider
+            PanelDivider()
             HStack {
                 Button("Settings…", action: onSettings).buttonStyle(QuietButtonStyle())
                 Spacer()
@@ -241,9 +253,17 @@ struct DropContent: View {
         .padding(.top, 18)
         .padding(.bottom, 13)
     }
+}
 
-    private var divider: some View {
-        Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.vertical, 12)
+private struct PanelDivider: View {
+    var body: some View { Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.vertical, 12) }
+}
+
+private extension TrackerReading {
+    /// The limit behind the number under the ring. Unless you chart another,
+    /// the same one as in the menu bar.
+    func numbered(preferring name: String?, now: Date) -> QuotaUsage? {
+        quotas.first { $0.name == name && $0.isChartable(now: now) } ?? quotas.mostUrgent(now: now)
     }
 }
 
@@ -260,8 +280,9 @@ private struct QuietButtonStyle: ButtonStyle {
 
 private struct SourceButton: View {
     let reading: TrackerReading
+    /// The limit its number is about.
+    let quota: QuotaUsage?
     let currency: CurrencyCode
-    let now: Date
     let isSelected: Bool
     let ring: CGFloat
     let action: () -> Void
@@ -270,10 +291,16 @@ private struct SourceButton: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 7) {
-                LimitRings(reading: reading, size: ring)
+                LimitRings(reading: reading, size: ring, emphasised: quota?.name)
                 VStack(spacing: 3) {
-                    Text(number).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.primaryText)
-                        .contentTransition(.numericText())
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(number).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.primaryText)
+                            .contentTransition(.numericText())
+                        // Which of its two rings that is. No room with four.
+                        if reading.hasLevel, ring > 50, reading.quotas.count > 1, let label = quota?.windowLabel {
+                            Text(label).font(.system(size: 11.5)).foregroundStyle(Theme.secondaryText)
+                        }
+                    }
                     Text(reading.title).font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
                 }
                 .lineLimit(1).minimumScaleFactor(0.75)
@@ -290,15 +317,14 @@ private struct SourceButton: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// The same rule as the menu bar, so the two never disagree.
     private var number: String {
         guard reading.hasLevel else { return reading.state.isLoading ? "…" : "—" }
-        if reading.isQuota { return reading.quotas.mostUrgent(now: now)?.percentText ?? "—" }
+        if reading.isQuota { return quota?.percentText ?? "—" }
         return Format.money(reading.spent, currency: currency)
     }
 }
 
-/// One source: its charted limit, the others as bars, and its spend.
+/// One source: its limits, one of them as a chart, and where its spend went.
 private struct SourceDetail: View {
     let reading: TrackerReading
     let currency: CurrencyCode
@@ -306,30 +332,39 @@ private struct SourceDetail: View {
     let now: Date
     let clock: WallClock
     let trail: LimitTrail
+    @Bindable var state: DropState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let maxBars = 4
+    private static let maxLimits = 4
 
     var body: some View {
-        let quota = reading.chartedQuota(now: now)
-        let chart = quota.flatMap { LimitChart.make($0, points: trail.points(source: reading.id, limit: $0.name), now: now) }
-        let bars = reading.bars(besides: chart == nil ? nil : quota?.name)
-        VStack(alignment: .leading, spacing: 13) {
-            if let quota, let chart {
-                VStack(spacing: 7) {
-                    row(quota.name, quota.percentText, chart.end.timeIntervalSince(now) < 60 ? "resets now" : "\(Format.countdown(to: chart.end, now: now)) to reset")
-                    LimitChartView(chart: chart, name: quota.name, accent: reading.accent, isMinimum: quota.certainty == .atLeast, clock: clock)
-                        .id(reading.id + quota.name)
+        let charted = reading.chartedQuota(preferring: state.charted[reading.id], now: now)
+        let chart = charted.flatMap { LimitChart.make($0, points: trail.points(source: reading.id, limit: $0.name), now: now) }
+        let limits = reading.limits(showing: charted?.name, atMost: Self.maxLimits)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 13) {
+                ForEach(limits) { quota in
+                    LimitRow(
+                        quota: quota, chart: quota.name == charted?.name ? chart : nil, accent: reading.accent, now: now, clock: clock,
+                        inspected: $state.inspected,
+                        // Nothing to choose from with a single chart.
+                        onChart: quota.isChartable(now: now) && quota.name != charted?.name ? { show(quota) } : nil
+                    )
                 }
+                if reading.quotas.count > limits.count {
+                    Text("\(reading.quotas.count - limits.count) more").font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
+                }
+                if let note { Text(note).font(.system(size: 13)).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true) }
             }
-            ForEach(bars.prefix(Self.maxBars)) { bar($0) }
-            if bars.count > Self.maxBars {
-                Text("\(bars.count - Self.maxBars) more").font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
-            }
-            if let note { Text(note).font(.system(size: 13)).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true) }
             if reading.hasCost, reading.state == .ready {
-                row(reading.isQuota ? "At API prices" : "Spent", Format.money(reading.spent, currency: currency), period.title, isQuiet: reading.isQuota)
+                if !limits.isEmpty { PanelDivider() }
+                SpendSection(reading: reading, chart: chart, inspected: state.inspected, currency: currency, period: period, clock: clock)
             }
         }
+    }
+
+    private func show(_ quota: QuotaUsage) {
+        Haptics.tick()
+        withAnimation(Theme.animation(Theme.drop, reduceMotion: reduceMotion)) { state.charted[reading.id] = quota.name }
     }
 
     private var note: String? {
@@ -339,28 +374,135 @@ private struct SourceDetail: View {
         case .ready: nil
         }
     }
+}
 
-    private func bar(_ quota: QuotaUsage) -> some View {
+/// A limit as a bar. Click it and it unfolds into its chart, where it is,
+/// while the one that was open folds.
+private struct LimitRow: View {
+    let quota: QuotaUsage
+    let chart: LimitChart?
+    let accent: Accent
+    let now: Date
+    let clock: WallClock
+    @Binding var inspected: Date?
+    let onChart: (() -> Void)?
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         VStack(spacing: 7) {
-            row(quota.name, quota.percentText, status(quota))
-            Capsule().fill(Theme.track).frame(height: 4).overlay(alignment: .leading) {
-                GeometryReader { geo in
-                    Capsule().fill(reading.accent.tip).frame(width: quota.isKnown ? geo.size.width * quota.used : 0)
+            PanelRow(name: quota.name, value: quota.percentText, note: status)
+            ZStack(alignment: .top) {
+                if let chart {
+                    LimitChartView(chart: chart, name: quota.name, accent: accent, isMinimum: quota.certainty == .atLeast, clock: clock, asked: $inspected)
+                        .transition(.opacity)
+                } else {
+                    bar.transition(.opacity)
                 }
             }
-            .animation(Theme.animation(Theme.ringFill, reduceMotion: reduceMotion), value: quota.used)
+            .frame(height: chart == nil ? 4 : LimitChartView.height, alignment: .top)
+            // The chart's labels and dot reach a little outside it.
+            .clipShape(Rectangle().inset(by: -6))
+        }
+        // On top, so that the row stays the same view and can unfold.
+        .overlay {
+            if let onChart {
+                Button(action: onChart) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .padding(-6)
+                    .onHover { isHovered = $0 }
+                    .onDisappear { isHovered = false }
+                    .help("Show over time")
+                    .accessibilityLabel("Show \(QuotaUsage.phrase(quota.name)) over time")
+            }
         }
     }
 
-    private func status(_ quota: QuotaUsage) -> String {
-        switch quota.certainty {
+    private var bar: some View {
+        Capsule().fill(isHovered ? .white.opacity(0.2) : Theme.track).frame(height: 4)
+            .overlay(alignment: .leading) {
+                GeometryReader { geo in
+                    Capsule().fill(accent.tip).frame(width: quota.isKnown ? geo.size.width * quota.used : 0)
+                }
+            }
+            .animation(Theme.animation(Theme.ringFill, reduceMotion: reduceMotion), value: quota.used)
+            .animation(Theme.fade, value: isHovered)
+    }
+
+    private var status: String {
+        if let chart { return chart.end.timeIntervalSince(now) < 60 ? "resets now" : "\(Format.countdown(to: chart.end, now: now)) to reset" }
+        return switch quota.certainty {
         case .assumed: "should have reset"
         case .unknown: "used since the last reading"
         case .current, .atLeast: quota.resetsAt.map { "resets \(clock.brief($0, now: now))" } ?? ""
         }
     }
+}
 
-    private func row(_ name: String, _ value: String, _ note: String, isQuiet: Bool = false) -> some View {
+/// Where the spend went, in the same stretch of time as the chart above it, or
+/// in the part of it that's pointed at.
+private struct SpendSection: View {
+    let reading: TrackerReading
+    let chart: LimitChart?
+    let inspected: Date?
+    let currency: CurrencyCode
+    let period: UsagePeriod
+    let clock: WallClock
+    private static let maxProjects = 3
+
+    var body: some View {
+        let stretch = inspected.flatMap { chart?.stretch(at: $0) }
+        let all = chart.map { ReadingBuilder.projects(of: reading, in: DateInterval(start: $0.start, end: $0.end), limit: Self.maxProjects) }
+            ?? ReadingBuilder.projects([reading], limit: Self.maxProjects)
+        let part = stretch.map { ReadingBuilder.projects(of: reading, in: $0, limit: Self.maxProjects) }
+        // Used, but not here.
+        let isElsewhere = all.isEmpty && (chart?.measured.last?.used ?? 0) > 0.005
+        VStack(alignment: .leading, spacing: 6) {
+            if !all.isEmpty || isElsewhere {
+                HStack {
+                    Text("Where it went").fontWeight(.semibold).foregroundStyle(Theme.primaryText)
+                    Spacer(minLength: 8)
+                    Text(span(stretch)).monospacedDigit().foregroundStyle(Theme.secondaryText)
+                }
+                // Keeps the room of the whole list, so that nothing jumps.
+                ZStack(alignment: .topLeading) {
+                    list(all).opacity(part == nil ? 1 : 0).accessibilityHidden(part != nil)
+                    if let part, !isElsewhere {
+                        if part.isEmpty { Text("Nothing recorded on this Mac").foregroundStyle(Theme.secondaryText) } else { list(part) }
+                    }
+                    if isElsewhere {
+                        Text("No \(reading.title) activity recorded on this Mac. It may have been used elsewhere.")
+                            .foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.bottom, 5)
+            }
+            PanelRow(name: reading.isQuota ? "At API prices" : "Spent", value: Format.money(reading.spent, currency: currency), note: period.title, isQuiet: reading.isQuota)
+        }
+        .font(.system(size: 13))
+    }
+
+    private func list(_ projects: [ProjectLine]) -> some View {
+        VStack(spacing: 6) { ForEach(projects) { ProjectRow(project: $0, currency: currency, size: 13) } }
+            .foregroundStyle(Theme.primaryText)
+    }
+
+    private func span(_ stretch: DateInterval?) -> String {
+        guard let chart else { return period.title }
+        guard let stretch else { return "since \(clock.brief(chart.start, now: chart.now))" }
+        let end = stretch.end < chart.now ? clock.brief(stretch.end, now: chart.now) : "now"
+        return "\(clock.brief(stretch.start, now: chart.now)) – \(end)"
+    }
+}
+
+/// "Weekly limit 45% ······ resets Sun 07:00".
+private struct PanelRow: View {
+    let name: String
+    let value: String
+    let note: String
+    var isQuiet = false
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(name).fontWeight(isQuiet ? .regular : .semibold).foregroundStyle(isQuiet ? Theme.secondaryText : Theme.primaryText)
             Text(value).monospacedDigit().foregroundStyle(Theme.primaryText)

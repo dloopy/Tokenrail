@@ -6,10 +6,7 @@ import TokenrailCore
 enum SettingsTab: String, CaseIterable {
     case general = "General"
     case costs = "Token costs"
-}
-
-enum SaveState: Equatable {
-    case idle, saved, failed(String)
+    case advanced = "Advanced"
 }
 
 /// Single source of truth for the UI. Main-actor only; all slow work
@@ -20,9 +17,14 @@ final class AppModel {
     // MARK: Persistent state
 
     private(set) var settings: Preferences
-    /// Edited by the settings sheet; applied by "Save changes".
+    /// What the Settings window edits. Applied a moment after each change, so
+    /// that typing a number doesn't apply every digit.
     var draft: Preferences {
-        didSet { if case .failed = saveState, draft != oldValue { saveState = .idle } }
+        didSet {
+            guard draft != oldValue else { return }
+            settingsError = nil
+            applySoon()
+        }
     }
 
     // MARK: Derived data
@@ -47,10 +49,16 @@ final class AppModel {
     var hoveredID: String?
     private(set) var lastCardIndex: Int = 0
     var isSettingsOpen = false {
-        didSet { if !isSettingsOpen { draft = settings; saveState = .idle } }
+        didSet {
+            guard !isSettingsOpen else { return }
+            applyDraft() // the last change may still be waiting
+            draft = settings
+            settingsError = nil
+        }
     }
     var settingsTab: SettingsTab = .general
-    var saveState: SaveState = .idle
+    /// A setting that couldn't be saved or that macOS refused.
+    private(set) var settingsError: String?
     var isDragging = false
     var dragPosition: Double?
 
@@ -75,6 +83,7 @@ final class AppModel {
     /// prompt, and nothing else should.
     @ObservationIgnored private var billedTask: Task<Void, Never>?
     @ObservationIgnored private var ticker: Timer?
+    @ObservationIgnored private var applyTask: Task<Void, Never>?
     /// Fresh numbers have landed: menu bar and alerts follow.
     @ObservationIgnored var onReadingsUpdated: (() -> Void)?
     @ObservationIgnored var onSettingsOpened: (() -> Void)?
@@ -118,8 +127,6 @@ final class AppModel {
             : RailLayout.cardBaseHeight
         return RailLayout(panelSize: size, count: max(readings.count, 1), position: railPosition, cardHeight: height)
     }
-
-    var hasUnsavedChanges: Bool { draft.sanitized() != settings }
 
     // MARK: Lifecycle
 
@@ -374,7 +381,7 @@ final class AppModel {
     }
 
     func openSettings(_ tab: SettingsTab? = nil) {
-        // Opened again from the menu bar: keep unsaved edits.
+        // Opened again from the menu bar: keep what's being typed.
         if !isSettingsOpen { draft = settings }
         if let tab { settingsTab = tab }
         isSettingsOpen = true
@@ -404,8 +411,8 @@ final class AppModel {
         isDragging = false
     }
 
-    /// Preferences that change outside the sheet (pin, rail position, notice) save at once
-    /// and are mirrored into the draft so they never show as unsaved.
+    /// Preferences that change outside the window (pin, rail position, notice)
+    /// are mirrored into the draft, or its next change would undo them.
     private func persistImmediate(_ next: Preferences) {
         let clean = next.sanitized()
         settings = clean
@@ -415,27 +422,30 @@ final class AppModel {
         try? store.save(clean)
     }
 
-    func saveDraft() {
-        let old = settings
-        let clean = draft.sanitized()
+    private func applySoon() {
+        applyTask?.cancel()
+        applyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.applyDraft()
+        }
+    }
+
+    /// The draft itself stays as typed: a name may end in a space for now.
+    private func applyDraft() {
+        applyTask?.cancel()
+        let old = settings, clean = draft.sanitized()
+        guard clean != old else { return }
         do {
             try store.save(clean)
         } catch {
-            saveState = .failed("Couldn't save settings")
+            settingsError = "Couldn't save this change"
             return
         }
         settings = clean
-        draft = clean
-        Haptics.confirm()
-        withAnimation(Theme.animation(Theme.snappy)) { saveState = .saved }
         if clean.showsRail, !clean.autoHide { setExpanded(true) }
         onSettingsApplied?(old, clean)
         reload()
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.6))
-            guard let self, self.saveState == .saved else { return }
-            withAnimation(Theme.animation(Theme.snappy)) { self.saveState = .idle }
-        }
     }
 
     /// macOS declined to open the app at login: say so, and don't pretend.
@@ -444,7 +454,7 @@ final class AppModel {
         next.launchAtLogin = false
         persistImmediate(next)
         draft.launchAtLogin = false
-        saveState = .failed(message)
+        settingsError = message
     }
 
     // MARK: Secrets

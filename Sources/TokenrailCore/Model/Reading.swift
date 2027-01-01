@@ -54,6 +54,8 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     public var models: [ModelLine] = []
     /// Spend per project folder. Shares are filled in by `ReadingBuilder.projects`.
     public var projects: [ProjectLine] = []
+    /// The same by quarter of an hour, since the longest limit's window began.
+    public var activity: [ActivitySlice] = []
     /// Plan limits or quotas. The ring shows the tightest known one, since
     /// that's what actually stops you; money stays in the card.
     public var quotas: [QuotaUsage] = []
@@ -144,6 +146,7 @@ public enum ReadingBuilder {
                 } else if settings.dataMode == .live {
                     reading.models = modelLines(sample.models, total: sample.costUSD, currency: currency)
                     reading.projects = sample.projects.map { ProjectLine(name: $0.name, spent: currency.fromUSD($0.costUSD), share: 0) }
+                    reading.activity = sample.activity.map { ActivitySlice(quarter: $0.quarter, project: $0.project, spent: currency.fromUSD($0.spent)) }
                     if tracker.autoBudget, let typical = sample.typicalDailyUSD {
                         reading.budget = currency.fromUSD(typical) * days
                         reading.budgetBasis = .typicalDay
@@ -182,6 +185,19 @@ public enum ReadingBuilder {
     public static func projects(_ readings: [TrackerReading], limit: Int = .max) -> [ProjectLine] {
         var spent: [String: Double] = [:]
         for project in readings.flatMap(\.projects) { spent[project.name, default: 0] += project.spent }
+        return lines(spent, limit: limit)
+    }
+
+    /// Spend per project in a stretch of time, to the quarter of an hour. Every
+    /// quarter belongs to just one of two neighbouring stretches.
+    public static func projects(of reading: TrackerReading, in span: DateInterval, limit: Int = .max) -> [ProjectLine] {
+        let quarters = UsageBucket.quarter(at: span.start.timeIntervalSince1970)..<UsageBucket.quarter(at: span.end.timeIntervalSince1970)
+        var spent: [String: Double] = [:]
+        for slice in reading.activity where quarters.contains(slice.quarter) { spent[slice.project, default: 0] += slice.spent }
+        return lines(spent, limit: limit)
+    }
+
+    private static func lines(_ spent: [String: Double], limit: Int) -> [ProjectLine] {
         let total = spent.values.reduce(0, +)
         guard total > 0 else { return [] }
         let lines = spent.filter { $0.value > 0 }

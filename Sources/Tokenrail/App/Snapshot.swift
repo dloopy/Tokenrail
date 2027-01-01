@@ -35,7 +35,11 @@ enum SnapshotMode {
         // Live mode with fixed samples shaped like real data: Codex with plan
         // limits, Claude Code measured against a typical day, Antigravity quotas.
         let now = Date()
-        let codex = UsageSample(
+        func activity(_ slices: [(hoursAgo: Double, project: String, usd: Double)]) -> [ActivitySlice] {
+            slices.map { ActivitySlice(quarter: Int32((now.timeIntervalSince1970 - $0.hoursAgo * 3_600) / 900), project: $0.project, spent: $0.usd) }
+                .sorted { $0.quarter < $1.quarter }
+        }
+        var codex = UsageSample(
             tokens: TokenCounts(input: 210_000, output: 31_000, cacheRead: 650_000), costUSD: 1.12,
             models: [ModelUsage(model: "gpt-6.2-sol", costUSD: 0.86), ModelUsage(model: "gpt-6.2-astra", costUSD: 0.26)],
             quotas: [
@@ -45,12 +49,13 @@ enum SnapshotMode {
             series: [0, 0, 0.1, 0.3, 0.2, 0.4, 0.12], isEstimate: true,
             sourceLabel: "Local logs · API prices", typicalDailyUSD: 4.71
         )
+        codex.activity = activity([(1, "website", 0.7), (3, "api-server", 0.42), (30, "api-server", 2.1), (50, "website", 0.8)])
         let antigravity = UsageSample(
             tokens: .zero, costUSD: 0,
             quotas: [QuotaUsage(name: "Gemini 4 Hydrogen", used: 0.38, resetsAt: now.addingTimeInterval(4 * 86_400 + 5 * 3_600))],
             isEstimate: false, sourceLabel: "Antigravity · plan quota", hasTokenCounts: false, hasCost: false
         )
-        let claudeToday = UsageSample(
+        var claudeToday = UsageSample(
             tokens: TokenCounts(input: 1_200_000, output: 240_000, cacheWrite5m: 600_000, cacheRead: 21_000_000), costUSD: 10.99,
             models: [ModelUsage(model: "claude-opus-5-5", costUSD: 10.99)],
             projects: [
@@ -60,6 +65,7 @@ enum SnapshotMode {
             series: [0, 0, 0, 0, 0, 0, 0, 1.2, 3.1, 4.2, 2.49], isEstimate: true,
             sourceLabel: "Local logs · API prices", typicalDailyUSD: 83.74
         )
+        claudeToday.activity = activity([(0.5, "website", 1.4), (1, "mobile-app", 0.9), (1.5, "website", 1.1), (1.6, "claude-mem (background)", 0.2), (2.4, "website", 2.2), (2.6, "mobile-app", 0.3), (30, "design-system", 9), (52, "website", 12), (75, "mobile-app", 6)])
         let claudeWeek = UsageSample(
             tokens: TokenCounts(input: 40_000_000, output: 6_000_000, cacheRead: 1_000_000_000), costUSD: 563.98,
             models: [
@@ -70,7 +76,8 @@ enum SnapshotMode {
             series: [60, 95, 120, 70, 88, 120, 11], isEstimate: true,
             sourceLabel: "Local logs · API prices", typicalDailyUSD: 83.74
         )
-        func liveModel(hover id: String?, period: UsagePeriod = .today, claude: UsageSample = claudeToday) -> AppModel {
+        let claudeSpend = claudeToday
+        func liveModel(hover id: String?, period: UsagePeriod = .today, claude: UsageSample = claudeSpend) -> AppModel {
             let m = makeModel { $0.autoHide = false; $0.dataMode = .live; $0.period = period }
             m.loadForSnapshot(["openai": .sample(codex), "anthropic": .sample(claude), "google": .sample(antigravity)])
             m.isExpanded = true
@@ -188,6 +195,9 @@ enum SnapshotMode {
         }
         var claudeOut = claudeLimited
         claudeOut.quotas[0].used = 1
+        var claudeElsewhere = claudeCalm
+        claudeElsewhere.activity = []
+        claudeElsewhere.costUSD = 0
         let panels: [(String, some View)] = [
             ("panel-calm", panel(panelModel(claude: claudeCalm), now: now)),
             ("panel-risk", panel(panelModel(claude: claudeLimited), now: now)),
@@ -205,14 +215,26 @@ enum SnapshotMode {
             ("panel-nothing", panel(panelModel(claude: claudeCalm, sources: []), now: now)),
             ("panel-demo", panel(panelModel(claude: claudeCalm, mode: .demo), now: now)),
             ("panel-no-item", panel(panelModel(claude: claudeLimited, notice: true), hasNeck: false, now: now)),
-            ("panel-note", panel(panelModel(claude: claudeLimited), note: "Claude runs out around 21:40.", now: now)),
+            ("panel-note", panel(panelModel(claude: claudeLimited), note: .init(text: "Claude Code runs out around 21:40.", alternative: "Codex has room · 30% used", provider: .openAI), now: now)),
+            ("panel-note-long", panel(panelModel(claude: claudeLimited), note: .init(text: "Claude Code is at 90% or more and runs out around Sunday 07:00.", alternative: "Antigravity should have room", provider: .google), now: now)),
+            ("panel-note-alone", panel(panelModel(claude: claudeLimited), note: .init(text: "Claude is used up until 22:30."), now: now)),
+            ("panel-inspect", panel(panelModel(claude: claudeLimited), now: now) { $0.inspected = now.addingTimeInterval(-2.5 * 3_600) }),
+            ("panel-inspect-empty", panel(panelModel(claude: claudeLimited), now: now) { $0.inspected = now.addingTimeInterval(-2 * 3_600) }),
+            ("panel-weekly", panel(panelModel(claude: claudeLimited), now: now) { $0.charted = ["anthropic": "Weekly limit"] }),
+            ("panel-weekly-day", panel(panelModel(claude: claudeLimited), now: now) {
+                $0.charted = ["anthropic": "Weekly limit"]
+                $0.inspected = now.addingTimeInterval(-52 * 3_600)
+            }),
+            ("panel-elsewhere", panel(panelModel(claude: claudeElsewhere), now: now)),
+            ("panel-codex", panel(panelModel(claude: claudeLimited), now: now) { $0.selectedID = "openai" }),
+            ("panel-no-limits", panel(panelModel(claude: claudeLimited), now: now) { $0.selectedID = "google" }),
         ]
         for (name, view) in panels { render(view, to: outputDirectory.appending(path: "\(name).png")) }
 
-        for (name, tab, mode) in [("settings-general", SettingsTab.general, DataMode.live), ("settings-demo", .general, .demo), ("settings-costs", .costs, .live)] {
+        for (name, tab, mode) in [("settings-general", SettingsTab.general, DataMode.live), ("settings-demo", .general, .demo), ("settings-costs", .costs, .live), ("settings-advanced", .advanced, .live)] {
             let m = makeModel { $0.dataMode = mode }
             m.settingsTab = tab
-            render(SettingsSheet(model: m).frame(width: SettingsWindow.size.width, height: SettingsWindow.size.height), to: outputDirectory.appending(path: "\(name).png"))
+            render(SettingsSheet(model: m).frame(width: SettingsWindow.size.width, height: SettingsWindow.size.height, alignment: .top).clipped(), to: outputDirectory.appending(path: "\(name).png"))
         }
 
         renderIcon(to: outputDirectory.appending(path: "AppIcon-1024.png"))
@@ -237,8 +259,10 @@ enum SnapshotMode {
 
     /// The panel under a stretch of menu bar, as it sits on the screen.
     @MainActor
-    private static func panel(_ model: AppModel, note: String? = nil, hasNeck: Bool = true, isLight: Bool = false, now: Date) -> some View {
-        let state = DropState(), width: CGFloat = 460
+    private static func panel(_ model: AppModel, note: DropState.Note? = nil, hasNeck: Bool = true, isLight: Bool = false, now: Date, _ change: (DropState) -> Void = { _ in }) -> some View {
+        let state = DropState()
+        change(state)
+        let width: CGFloat = 460
         let summary = model.shown.dataMode == .live
             ? MenuBarSummary.make(model.readings, currency: model.shown.currency.code, period: model.shown.period, now: now) : nil
         state.itemText = summary?.text ?? ""
@@ -247,12 +271,11 @@ enum SnapshotMode {
         state.bodyX = (width - DropState.bodyWidth) / 2
         let itemWidth = 40 + (state.itemText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
         state.neck = hasNeck ? (width - itemWidth) / 2...(width + itemWidth) / 2 : nil
-        let height = note == nil
-            ? NSHostingView(rootView: DropContent(model: model, state: state).fixedSize(horizontal: false, vertical: true)).fittingSize.height
-            : DropState.noteHeight
+        let size = note.map(DropController.size)
+        let height = size?.height ?? NSHostingView(rootView: DropContent(model: model, state: state).fixedSize(horizontal: false, vertical: true)).fittingSize.height
         state.bodyHeight = height
         state.settledHeight = height
-        state.inset = note.map(DropController.inset) ?? 0
+        state.inset = size?.inset ?? 0
         state.mode = note.map { .note($0) } ?? .open
         return ZStack(alignment: .top) {
             LinearGradient(

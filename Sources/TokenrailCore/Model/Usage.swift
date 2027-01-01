@@ -25,6 +25,20 @@ public struct ProjectUsage: Equatable, Sendable {
     }
 }
 
+/// What one project used in a quarter of an hour.
+public struct ActivitySlice: Equatable, Sendable {
+    /// Quarter hours since 1970, as in `UsageBucket`.
+    public var quarter: Int32
+    public var project: String
+    public var spent: Double
+
+    public init(quarter: Int32, project: String, spent: Double) {
+        self.quarter = quarter
+        self.project = project
+        self.spent = spent
+    }
+}
+
 /// Usage for one tracker over one period, as produced by a `UsageSource`.
 public struct UsageSample: Equatable, Sendable {
     public var tokens: TokenCounts
@@ -34,6 +48,8 @@ public struct UsageSample: Equatable, Sendable {
     public var models: [ModelUsage]
     /// Per-project split, most expensive first. Only local logs know it.
     public var projects: [ProjectUsage]
+    /// Since the longest plan limit's window began, USD. Only local logs know it.
+    public var activity: [ActivitySlice] = []
     /// Plan limits, or per-model quotas. `hasCost` says whether there's money too.
     public var quotas: [QuotaUsage]
     /// Cost per sparkline bucket, USD.

@@ -53,6 +53,9 @@ extension QuotaUsage {
         name.hasSuffix(" limit") ? String(name.dropLast(" limit".count)) : name
     }
 
+    /// "5-hour" or "weekly", next to its number. `nil` for per-model quotas.
+    public var windowLabel: String? { name.hasSuffix(" limit") ? shortName.lowercased() : nil }
+
     /// `true` when it won't last until the reset.
     public func isAtRisk(now: Date = Date()) -> Bool {
         switch forecast(now: now) {

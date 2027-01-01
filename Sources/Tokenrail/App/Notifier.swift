@@ -74,7 +74,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private func post(_ alert: LimitAlerts.Alert) {
         let content = UNMutableNotificationContent()
         content.title = alert.title
-        content.body = alert.body
+        content.body = [alert.body, alert.alternative.map { $0.text + "." }].compactMap(\.self).joined(separator: " ")
         content.sound = .default
         center?.add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
     }

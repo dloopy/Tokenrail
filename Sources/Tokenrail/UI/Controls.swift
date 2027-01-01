@@ -50,14 +50,20 @@ struct PillPicker<Value: Hashable>: View {
 
 /// Compact switch matching the sheet's monochrome palette.
 struct PillToggleStyle: ToggleStyle {
+    /// Without, the label is only spoken. `labelsHidden` doesn't reach a
+    /// custom style.
+    var showsLabel = true
+
     func makeBody(configuration: Configuration) -> some View {
         Button {
             Haptics.tick()
             withAnimation(Theme.animation(Theme.snappy)) { configuration.isOn.toggle() }
         } label: {
             HStack {
-                configuration.label
-                Spacer()
+                if showsLabel {
+                    configuration.label
+                    Spacer()
+                }
                 Capsule()
                     .fill(configuration.isOn ? Color.white : Color.white.opacity(0.12))
                     .frame(width: 36, height: 21)
@@ -134,8 +140,7 @@ struct NumberField: View {
     @State private var typed: String?
     @FocusState private var isFocused: Bool
 
-    /// The value follows every keystroke that makes a number, so "Save
-    /// changes" never misses the field you're still in.
+    /// The value follows every keystroke that makes a number.
     private var text: Binding<String> {
         Binding {
             typed ?? Format.editable(value, fractionDigits: fractionDigits)
@@ -184,39 +189,5 @@ struct TokenField: View {
             value: Binding(get: { Double(value) }, set: { value = Int64(max(0, min($0.isFinite ? $0 : 0, 1e13))) }),
             fractionDigits: 0
         )
-    }
-}
-
-/// White primary pill that morphs into a check when saved.
-struct SaveButton: View {
-    let state: SaveState
-    let isEnabled: Bool
-    let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                switch state {
-                case .saved:
-                    Label("Saved", systemImage: "checkmark")
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                case .failed(let why):
-                    Text(why).transition(.opacity)
-                case .idle:
-                    Text("Save changes").transition(.opacity)
-                }
-            }
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color.black)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background(Capsule().fill(Color.white.opacity(isEnabled || state == .saved ? 1 : 0.35)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(PressScaleStyle(scale: 0.97))
-        .disabled(!isEnabled)
-        .keyboardShortcut(.defaultAction)
-        .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: state)
-        .animation(Theme.fade, value: isEnabled)
     }
 }

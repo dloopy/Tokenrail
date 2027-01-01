@@ -206,6 +206,12 @@ struct ProjectTests {
         #expect(abs(projects[0].spent - 12) < 1e-9)
         #expect(projects[1].spent > 4) // Claude and Codex together
         #expect(abs(projects.reduce(0) { $0 + $1.share } - 1) < 1e-9)
+
+        // By quarter of an hour it adds up to the same.
+        let buckets = await store.buckets(kind: .claudeCode, in: DateInterval(start: now.addingTimeInterval(-86_400), end: now))
+        let slices = LiveUsageSource.activity(buckets, tracker: trackers[1])
+        #expect(slices.map(\.project) == ["alpha", "beta"])
+        #expect(abs(slices.reduce(0) { $0 + $1.spent } - 16) < 1e-9)
     }
 
     @Test func newPreferencesDefaultOnForOldFiles() throws {

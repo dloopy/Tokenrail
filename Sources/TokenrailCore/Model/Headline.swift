@@ -155,17 +155,21 @@ public struct Headline: Equatable, Sendable {
     /// "Codex has room.": every one of its limits is comfortable. "Should have"
     /// when one of them is only assumed to have reset.
     private static func room(_ readings: [TrackerReading], besides source: TrackerReading, now: Date) -> String {
+        let (read, assumed) = withRoom(readings, besides: source.id, now: now)
+        return join(
+            read.isEmpty ? "" : "\(list(read.map(\.title))) \(has(read)) room.",
+            assumed.isEmpty ? "" : "\(list(assumed.map(\.title))) should have room."
+        )
+    }
+
+    static func withRoom(_ readings: [TrackerReading], besides id: String, now: Date) -> (read: [TrackerReading], assumed: [TrackerReading]) {
         let free = readings.filter { other in
-            other.id != source.id && other.hasLevel && !other.quotas.isEmpty && other.quotas.allSatisfy {
+            other.id != id && other.hasLevel && !other.quotas.isEmpty && other.quotas.allSatisfy {
                 $0.isKnown && $0.certainty != .atLeast && $0.used < roomLevel && !$0.isAtRisk(now: now)
             }
         }
         let read = free.filter { $0.quotas.allSatisfy { $0.certainty == .current } }
-        let guessed = free.filter { source in !read.contains { $0.id == source.id } }
-        return join(
-            read.isEmpty ? "" : "\(list(read.map(\.title))) \(has(read)) room.",
-            guessed.isEmpty ? "" : "\(list(guessed.map(\.title))) should have room."
-        )
+        return (read, free.filter { source in !read.contains { $0.id == source.id } })
     }
 
     private static func has(_ sources: [TrackerReading]) -> String { sources.count == 1 ? "has" : "have" }

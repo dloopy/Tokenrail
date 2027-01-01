@@ -1,8 +1,8 @@
 import SwiftUI
 import TokenrailCore
 
-/// Everything in the Settings window: the "General" and "Token costs" tabs.
-/// Edits go to `model.draft` and apply on "Save changes".
+/// Everything in the Settings window. Edits go to `model.draft` and apply as
+/// you make them.
 struct SettingsSheet: View {
     @Bindable var model: AppModel
     @Namespace private var tabs
@@ -20,6 +20,7 @@ struct SettingsSheet: View {
                     switch model.settingsTab {
                     case .general: GeneralTab(model: model)
                     case .costs: CostsTab(model: model)
+                    case .advanced: AdvancedTab(model: model)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -35,10 +36,12 @@ struct SettingsSheet: View {
                 ], startPoint: .top, endPoint: .bottom)
             )
 
-            SaveButton(state: model.saveState, isEnabled: model.hasUnsavedChanges) { model.saveDraft() }
-                .padding(.horizontal, 24)
-                .padding(.top, 10)
-                .padding(.bottom, 24)
+            if let error = model.settingsError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24).padding(.vertical, 12)
+            }
         }
         .background(LinearGradient(colors: [Theme.surfaceRaised, Theme.surface], startPoint: .top, endPoint: .bottom))
         .environment(\.colorScheme, .dark)
@@ -82,36 +85,37 @@ private struct GeneralTab: View {
     var body: some View {
         let symbol = model.draft.currency.code.symbol
         VStack(alignment: .leading, spacing: 18) {
-            group("Usage data") {
-                PillPicker(options: DataMode.allCases, selection: $model.draft.dataMode) {
-                    switch $0 {
-                    case .demo: "Demo"
-                    case .manual: "Manual"
-                    case .live: "Live feed"
-                    }
-                }
-            }
-            group(model.draft.dataMode == .demo ? "Demo period" : "Period") {
-                PillPicker(options: UsagePeriod.allCases, selection: $model.draft.period) { $0.title }
-            }
-
-            Text(explanation)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
-                .animation(Theme.fade, value: model.draft.dataMode)
-
             if model.draft.dataMode == .live {
                 LiveSourcesSection(model: model)
                     .transition(.opacity.combined(with: .offset(y: -6)))
+            } else {
+                RealUsageCard(model: model)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
             }
 
-            group("Behavior") {
+            if model.draft.dataMode == .live {
+                SettingsGroup("When a limit won’t last") {
+                    PillPicker(options: AlertStyle.allCases, selection: $model.draft.alertStyle) {
+                        switch $0 {
+                        case .drop: "Drop"
+                        case .notification: "Notification"
+                        case .off: "Off"
+                        }
+                    }
+                    SettingsNote(alertExplanation)
+                }
+            }
+
+            SettingsGroup("Spend") {
+                PillPicker(options: UsagePeriod.allCases, selection: $model.draft.period) { $0.title }
+                PillPicker(options: CurrencyCode.allCases, selection: Binding { model.draft.currency.code } set: { model.setDraftCurrency($0) }) { "\($0.symbol) \($0.rawValue)" }
+            }
+
+            SettingsGroup("Behavior") {
                 VStack(spacing: 12) {
                     Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", model.isHotKeyTaken ? "Another app already uses it" : "Opens the panel from anywhere") }
                     if model.draft.dataMode == .live {
-                        Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Number in the menu bar", "The limit most likely to stop you, or your spend. The ring shows it either way.") }
+                        Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Number in the menu bar", "The ring stays, and always shows the limit most likely to stop you") }
                     }
                     Toggle(isOn: $model.draft.launchAtLogin) { rowLabel("Open at login", nil) }
                     Toggle(isOn: $model.draft.showsRail) { rowLabel("Rail on the screen edge", "Rings that slide out from the right edge") }
@@ -123,7 +127,7 @@ private struct GeneralTab: View {
             }
 
             if model.draft.showsRail {
-                group("Under the rail’s rings") {
+                SettingsGroup("Under the rail’s rings") {
                     PillPicker(options: RingDisplay.allCases, selection: $model.draft.ringDisplay) {
                         switch $0 {
                         case .percent: "Percent"
@@ -131,22 +135,6 @@ private struct GeneralTab: View {
                         case .tokens: "Tokens"
                         }
                     }
-                }
-            }
-
-            if model.draft.dataMode == .live {
-                group("When a limit won’t last") {
-                    PillPicker(options: AlertStyle.allCases, selection: $model.draft.alertStyle) {
-                        switch $0 {
-                        case .drop: "Drop"
-                        case .notification: "Notification"
-                        case .off: "Off"
-                        }
-                    }
-                    Text(alertExplanation)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -162,32 +150,70 @@ private struct GeneralTab: View {
         }
     }
 
-    private var explanation: String {
-        let multiplier = Format.multiplier(model.draft.demoRateMultiplier)
-        switch model.draft.dataMode {
-        case .demo:
-            return "Sample token usage with \(multiplier) example rates. Each ring shows the share of its model's token budget used."
-        case .manual:
-            return "Uses the daily token mix you enter under Token costs, priced at each model's rates."
-        case .live:
-            return "Reads real usage. Local CLI history and Antigravity quotas stay on this Mac. Admin API keys are kept in your Keychain and only sent to the provider."
-        }
-    }
-
-    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            SectionLabel(text: title)
-            content()
-        }
-    }
-
     private func rowLabel(_ title: String, _ detail: String?) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.primaryText)
             if let detail {
                 Text(detail).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+private struct SettingsGroup<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            SectionLabel(text: title)
+            content
+        }
+    }
+}
+
+private struct SettingsNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentTransition(.opacity)
+            .animation(Theme.fade, value: text)
+    }
+}
+
+/// Shown instead of the sources while the numbers aren't yours.
+private struct RealUsageCard: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.draft.dataMode == .demo ? "These are sample numbers" : "These numbers come from the mix you entered")
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.primaryText)
+                SettingsNote("Real usage is read from Claude Code, Codex and Antigravity on this Mac, and stays on it.")
+            }
+            Button("Use my real usage") { model.draft.dataMode = .live }
+                .buttonStyle(PressScaleStyle(scale: 0.96))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Capsule().fill(.white))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045)))
     }
 }
 
@@ -261,6 +287,10 @@ private struct LiveSourcesSection: View {
                         } else {
                             Text("Manual").font(.system(size: 12)).foregroundStyle(Theme.tertiaryText)
                         }
+                        Toggle("Show \(tracker.provider.displayName)", isOn: $tracker.isVisible)
+                            .toggleStyle(PillToggleStyle(showsLabel: false))
+                            .accessibilityLabel("Show \(tracker.provider.displayName)")
+                            .fixedSize()
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -268,12 +298,14 @@ private struct LiveSourcesSection: View {
                 }
             }
 
+            SettingsNote("Local history and Antigravity’s quotas stay on this Mac. Admin API keys are kept in your Keychain and only sent to their provider.")
+
             ForEach(neededKeys, id: \.self) { key in
                 KeyRow(model: model, key: key)
                     .transition(.opacity.combined(with: .offset(y: -4)))
             }
 
-            if model.draft.trackers.contains(where: { $0.connector == .claudeCodeLogs }) {
+            if model.draft.visibleTrackers.contains(where: { $0.connector == .claudeCodeLogs }) {
                 ClaudeLimitsRow(model: model)
                     .transition(.opacity.combined(with: .offset(y: -4)))
             }
@@ -292,7 +324,7 @@ private struct LiveSourcesSection: View {
     }
 
     private var neededKeys: [SecretKey] {
-        let keys = model.draft.trackers.compactMap(\.connector.secret)
+        let keys = model.draft.visibleTrackers.compactMap(\.connector.secret)
         return SecretKey.allCases.filter(keys.contains)
     }
 }
@@ -353,7 +385,6 @@ private struct KeyRow: View {
 private struct CostsTab: View {
     @Bindable var model: AppModel
     @State private var showUsage = false
-    @State private var showRates = false
 
     var body: some View {
         let code = model.shown.currency.code
@@ -421,10 +452,7 @@ private struct CostsTab: View {
                 .foregroundStyle(Theme.tertiaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-            VStack(spacing: 0) {
-                Disclosure(title: "Token usage and unit prices", isOpen: $showUsage) { usageDetail(readings) }
-                Disclosure(title: "Edit rates and token mix", isOpen: $showRates) { RateEditor(model: model) }
-            }
+            Disclosure(title: "Token usage and unit prices", isOpen: $showUsage) { usageDetail(readings) }
         }
     }
 
@@ -491,6 +519,40 @@ private struct CostsTab: View {
     }
 }
 
+// MARK: - Advanced tab
+
+/// What most people never need: other data than your own, budgets and rates.
+private struct AdvancedTab: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsGroup("Usage data") {
+                PillPicker(options: [DataMode.live, .demo, .manual], selection: $model.draft.dataMode) {
+                    switch $0 {
+                    case .live: "Real"
+                    case .demo: "Demo"
+                    case .manual: "Manual"
+                    }
+                }
+                SettingsNote(explanation)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                SectionLabel(text: "Budgets and rates")
+                RateEditor(model: model)
+            }
+        }
+    }
+
+    private var explanation: String {
+        switch model.draft.dataMode {
+        case .live: "What you’ve really used."
+        case .demo: "Sample token usage at \(Format.multiplier(model.draft.demoRateMultiplier)) example rates, to see what the app looks like."
+        case .manual: "The daily token mix you enter below, at each model’s rates."
+        }
+    }
+}
+
 private struct RateEditor: View {
     @Bindable var model: AppModel
 
@@ -505,10 +567,12 @@ private struct RateEditor: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Theme.primaryText)
-                        Toggle("Show", isOn: $tracker.isVisible)
-                            .toggleStyle(PillToggleStyle())
-                            .labelsHidden()
-                            .fixedSize()
+                        if model.draft.dataMode != .live {
+                            Toggle("Show", isOn: $tracker.isVisible)
+                                .toggleStyle(PillToggleStyle(showsLabel: false))
+                                .accessibilityLabel("Show \(tracker.name)")
+                                .fixedSize()
+                        }
                     }
                     if model.draft.dataMode == .live, tracker.connector.readsLogs {
                         HStack {
@@ -522,8 +586,8 @@ private struct RateEditor: View {
                             }
                             Spacer()
                             Toggle("Budget follows my typical day", isOn: $tracker.autoBudget)
-                                .toggleStyle(PillToggleStyle())
-                                .labelsHidden()
+                                .toggleStyle(PillToggleStyle(showsLabel: false))
+                                .accessibilityLabel("Budget follows my typical day")
                                 .fixedSize()
                         }
                     }
@@ -553,14 +617,11 @@ private struct RateEditor: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.04)))
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SectionLabel(text: "Currency")
-                PillPicker(options: CurrencyCode.allCases, selection: Binding { model.draft.currency.code } set: { model.setDraftCurrency($0) }) { "\($0.symbol) \($0.rawValue)" }
-                HStack(spacing: 8) {
-                    if model.draft.currency.code != .usd {
-                        NumberField(title: "\(model.draft.currency.code.rawValue) per USD", value: $model.draft.currency.perUSD, fractionDigits: 4)
-                            .id(model.draft.currency.code) // drops a rate half typed for the previous one
-                    }
+            HStack(spacing: 8) {
+                if model.draft.currency.code != .usd {
+                    NumberField(title: "\(model.draft.currency.code.rawValue) per USD", value: $model.draft.currency.perUSD, fractionDigits: 4)
+                }
+                if model.draft.dataMode == .demo {
                     NumberField(title: "Demo rate multiplier", value: $model.draft.demoRateMultiplier, suffix: "×", fractionDigits: 1)
                 }
             }

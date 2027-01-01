@@ -130,23 +130,45 @@ public struct LimitChart: Equatable, Sendable {
     }
 }
 
+extension LimitChart {
+    /// The part of the window to look into at a moment: half an hour of a
+    /// 5-hour limit, a day of a weekly one. `nil` for what's still to come.
+    public func stretch(at date: Date) -> DateInterval? {
+        guard date >= start, date < now else { return nil }
+        let length: TimeInterval = end.timeIntervalSince(start) > 86_400 ? 86_400 : 1_800
+        let index = (date.timeIntervalSince(start) / length).rounded(.down)
+        return DateInterval(start: start.addingTimeInterval(index * length), duration: length)
+    }
+}
+
 extension TrackerReading {
-    /// What the panel charts: the limit that won't last, or else the shortest,
-    /// which is the one that moves while you work.
-    public func chartedQuota(now: Date = Date()) -> QuotaUsage? {
-        let known = quotas.filter(\.isKnown)
-        if let urgent = known.mostUrgent(now: now), urgent.isAtRisk(now: now) { return urgent }
-        return known.min { ($0.windowMinutes ?? .max) < ($1.windowMinutes ?? .max) }
+    /// What the panel charts: the limit you asked for, or else the one the menu
+    /// bar and the number under the ring are about.
+    public func chartedQuota(preferring name: String? = nil, now: Date = Date()) -> QuotaUsage? {
+        let chartable = quotas.filter { $0.isChartable(now: now) }
+        return chartable.first { $0.name == name } ?? chartable.mostUrgent(now: now)
     }
 
-    /// The other limits, in their own order. Quotas per model come in no useful
-    /// one, and there can be many: the fullest first.
-    public func bars(besides charted: String?) -> [QuotaUsage] {
-        let others = quotas.filter { $0.name != charted }
-        guard others.contains(where: { $0.windowMinutes == nil && $0.isKnown }) else { return others }
-        return others.enumerated().sorted { a, b in
-            let x = a.element.isKnown ? a.element.used : -1, y = b.element.isKnown ? b.element.used : -1
-            return x == y ? a.offset < b.offset : x > y
+    /// Every limit in a place of its own: the shortest window first. Quotas per
+    /// model have none, and there can be many, so the fullest of those first.
+    /// - Parameter charted: always among them.
+    public func limits(showing charted: String?, atMost count: Int) -> [QuotaUsage] {
+        let ordered = quotas.enumerated().sorted { a, b in
+            let x = a.element, y = b.element
+            if x.windowMinutes != y.windowMinutes { return x.windowMinutes ?? .max < y.windowMinutes ?? .max }
+            let isModel = x.windowMinutes == nil
+            let p = isModel && x.isKnown ? x.used : -1, q = isModel && y.isKnown ? y.used : -1
+            return p == q ? a.offset < b.offset : p > q
         }.map(\.element)
+        let first = ordered.prefix(count)
+        guard let missing = ordered.dropFirst(count).first(where: { $0.name == charted }) else { return Array(first) }
+        return first.dropLast() + [missing]
+    }
+}
+
+extension QuotaUsage {
+    public func isChartable(now: Date = Date()) -> Bool {
+        guard isKnown, let resetsAt, let windowStart else { return false }
+        return resetsAt > now && windowStart < now
     }
 }

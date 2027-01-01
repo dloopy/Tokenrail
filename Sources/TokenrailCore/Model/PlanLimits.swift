@@ -46,8 +46,13 @@ public struct QuotaUsage: Identifiable, Equatable, Sendable {
 
     public var isKnown: Bool { certainty != .unknown }
 
+    public var windowStart: Date? {
+        guard let resetsAt, let windowMinutes else { return nil }
+        return resetsAt.addingTimeInterval(-Double(windowMinutes) * 60)
+    }
+
     /// Its name inside a sentence: "weekly limit", but "Gemini 4 Hydrogen".
-    static func phrase(_ name: String) -> String { name.hasSuffix(" limit") ? name.lowercased() : name }
+    public static func phrase(_ name: String) -> String { name.hasSuffix(" limit") ? name.lowercased() : name }
 
     /// "44%", "44%+" for a minimum, "~0%" when assumed, "—" when unknown.
     public var percentText: String {

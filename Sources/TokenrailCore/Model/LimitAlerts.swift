@@ -23,6 +23,29 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         public var body: String
         /// All of it in one short sentence, for the drop.
         public var line: String
+        /// What to do about it: who else could take over.
+        public var alternative: Alternative?
+    }
+
+    public struct Alternative: Equatable, Sendable {
+        public var sourceID: String
+        /// "Codex has room · 30% used".
+        public var text: String
+
+        public init(sourceID: String, text: String) {
+            self.sourceID = sourceID
+            self.text = text
+        }
+
+        /// The source with the most room, by its tightest limit. One that was
+        /// read comes before one that should have reset.
+        static func best(_ readings: [TrackerReading], besides id: String, now: Date) -> Alternative? {
+            let free = Headline.withRoom(readings, besides: id, now: now)
+            if let source = free.read.min(by: { $0.fraction < $1.fraction }), let level = source.bindingQuota?.percentText {
+                return Alternative(sourceID: source.id, text: "\(source.title) has room · \(level) used")
+            }
+            return free.assumed.first.map { Alternative(sourceID: $0.id, text: "\($0.title) should have room") }
+        }
     }
 
     struct Entry: Codable, Equatable, Sendable {
@@ -77,7 +100,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
 
                 if let kind = Self.due(quota, now: now), !entry.fired.contains(kind), !entry.fired.contains(.nearlyOut) {
                     entry.fired.insert(kind)
-                    alerts.append(Self.warning(kind, reading, quota, now: now, clock: clock))
+                    alerts.append(Self.warning(kind, reading, quota, among: readings, now: now, clock: clock))
                 }
                 entries[key] = entry
             }
@@ -86,7 +109,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
     }
 
     /// Clock times, as a notification may be read long after it came.
-    private static func warning(_ kind: Kind, _ reading: TrackerReading, _ quota: QuotaUsage, now: Date, clock: WallClock) -> Alert {
+    private static func warning(_ kind: Kind, _ reading: TrackerReading, _ quota: QuotaUsage, among readings: [TrackerReading], now: Date, clock: WallClock) -> Alert {
         let limit = QuotaUsage.phrase(quota.name)
         let level = quota.certainty == .atLeast ? "\(Format.percent(quota.used)) or more" : quota.percentText
         let reset = quota.resetsAt.map { clock.moment($0, now: now) } ?? ""
@@ -105,7 +128,8 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         }
         return Alert(
             id: "\(reading.id)|\(quota.name)|\(kind.rawValue)", kind: kind, sourceID: reading.id, limit: quota.name,
-            title: "\(reading.title): \(level) of your \(limit) used", body: body, line: line
+            title: "\(reading.title): \(level) of your \(limit) used", body: body, line: line,
+            alternative: .best(readings, besides: reading.id, now: now)
         )
     }
 
@@ -116,7 +140,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
               let quota = reading.quotas.first(where: { $0.name == alert.limit }),
               quota.resetsAt.map({ $0 > now }) == true, let kind = due(quota, now: now)
         else { return nil }
-        return warning(kind, reading, quota, now: now, clock: clock)
+        return warning(kind, reading, quota, among: readings, now: now, clock: clock)
     }
 
     /// What a reset changes for you, given the source's other limits. `nil`

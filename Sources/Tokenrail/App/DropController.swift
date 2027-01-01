@@ -52,7 +52,7 @@ final class DropController {
     private var noteTimer: Timer?
     private var hideWork: DispatchWorkItem?
     private struct Warning {
-        var text: String
+        var note: DropState.Note
         /// Says it some other way, if it can't be seen here after all.
         var fallback: () -> Void
     }
@@ -86,6 +86,7 @@ final class DropController {
         stopNote()
         if model.settings.dataMode == .live { model.refresh() }
         state.selectedID = nil
+        state.charted = [:]
         panel.takesKeyboard = true
         state.contentHeight = measure()
         let height = state.visibleHeight
@@ -139,7 +140,10 @@ final class DropController {
             let line = Headline.make(model.readings, currency: shown.currency.code, period: shown.period)
             if line.isWarning, line.sourceID == alert.sourceID, line.limit == alert.limit { return }
         }
-        next.append(Warning(text: alert.line, fallback: fallback))
+        let other = alert.alternative
+        next.append(Warning(note: DropState.Note(
+            text: alert.line, alternative: other?.text, provider: model.readings.first { $0.id == other?.sourceID }?.provider
+        ), fallback: fallback))
         // After whatever is showing now.
         if state.mode == .closed, hideWork == nil { tellNext() }
     }
@@ -152,13 +156,13 @@ final class DropController {
             next = []
             return unseen.forEach { $0.fallback() }
         }
-        let text = next.removeFirst().text
+        let note = next.removeFirst().note, size = Self.size(of: note)
         panel.takesKeyboard = false
         panel.ignoresMouseEvents = true
-        state.settledHeight = DropState.noteHeight
-        state.inset = Self.inset(for: text)
+        state.settledHeight = size.height
+        state.inset = size.inset
         panel.orderFrontRegardless()
-        showNote(text)
+        showNote(note)
     }
 
     /// Someone is probably at the screen: it's on, unlocked, and the Mac was
@@ -173,14 +177,16 @@ final class DropController {
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) < awayAfter
     }
 
-    private func showNote(_ text: String) {
+    private func showNote(_ note: DropState.Note) {
+        let size = Self.size(of: note)
         move(Theme.drop) {
-            state.mode = .note(text)
-            state.bodyHeight = DropState.noteHeight
-            state.inset = Self.inset(for: text)
+            state.mode = .note(note)
+            state.settledHeight = size.height
+            state.bodyHeight = size.height
+            state.inset = size.inset
         }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-            .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            .announcement: [note.text, note.alternative].compactMap(\.self).joined(separator: " "), .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
         var left = Self.noteDuration
         stopNote()
@@ -191,7 +197,7 @@ final class DropController {
                 self.letClicksThrough()
                 if panel.ignoresMouseEvents { left -= 0.1 }
                 guard left <= 0 else { return }
-                if self.next.isEmpty { self.close() } else { self.showNote(self.next.removeFirst().text) }
+                if self.next.isEmpty { self.close() } else { self.showNote(self.next.removeFirst().note) }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -356,10 +362,11 @@ final class DropController {
         noteTimer = nil
     }
 
-    static func inset(for text: String) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
-        let width = (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 44
-        return max(0, (DropState.bodyWidth - max(width, 180)) / 2)
+    /// A note is as tall as its text, and no wider than it needs to be.
+    static func size(of note: DropState.Note) -> (height: CGFloat, inset: CGFloat) {
+        let room = CGSize(width: DropState.bodyWidth, height: .greatestFiniteMagnitude)
+        let size = NSHostingController(rootView: NoteContent(note: note)).sizeThatFits(in: room)
+        return (size.height.rounded(.up), max(0, (DropState.bodyWidth - max(size.width, 180)) / 2))
     }
 
     // MARK: Pointer and keyboard

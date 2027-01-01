@@ -9,7 +9,8 @@ struct LimitChartView: View {
     let accent: Accent
     let isMinimum: Bool
     let clock: WallClock
-    @State private var asked: Date?
+    /// The moment pointed at.
+    @Binding var asked: Date?
     @FocusState private var isFocused: Bool
 
     static let height: CGFloat = 104
@@ -82,6 +83,11 @@ struct LimitChartView: View {
         return Canvas { context, _ in
             let colour = accent.tip, zero = Self.plot.upperBound, full = Self.plot.lowerBound
 
+            // The stretch the projects below are about.
+            if let asked, let stretch = chart.stretch(at: asked) {
+                let from = x(stretch.start, width), to = x(min(stretch.end, chart.now), width)
+                context.fill(Path(CGRect(x: from, y: full, width: to - from, height: zero - full)), with: .color(.white.opacity(0.09)))
+            }
             if let out = chart.runsOutAt, out < chart.end {
                 context.fill(Path(CGRect(x: x(out, width), y: full, width: width - x(out, width), height: zero - full)), with: .color(Theme.warning.opacity(0.16)))
             }
