@@ -72,8 +72,9 @@ final class DropController {
         state.selectedID = nil
         panel.takesKeyboard = true
         let height = contentHeight()
-        state.settledHeight = height
+        if state.mode == .closed { state.settledHeight = height }
         withAnimation(Theme.animation(Theme.drop)) {
+            state.settledHeight = height // from a note, the body only grows
             state.mode = .open
             state.bodyHeight = height
             state.inset = 0
@@ -251,8 +252,10 @@ final class DropController {
     /// Another source, or fresh numbers, need more or less room.
     private func resize(_ height: CGFloat) {
         guard isOpen, abs(height - state.bodyHeight) > 0.5 else { return }
-        state.settledHeight = height
-        withAnimation(Theme.animation(Theme.drop)) { state.bodyHeight = height }
+        withAnimation(Theme.animation(Theme.drop)) {
+            state.settledHeight = height
+            state.bodyHeight = height
+        }
     }
 
     // MARK: Leaving

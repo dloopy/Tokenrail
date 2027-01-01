@@ -17,12 +17,13 @@ struct DropShape: Shape {
     static let corner: CGFloat = 22
     static let fillet: CGFloat = 11
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
-        get { .init(.init(left, right), height) }
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(.init(left, right), .init(height, fullWidthAt)) }
         set {
             left = newValue.first.first
             right = newValue.first.second
-            height = newValue.second
+            height = newValue.second.first
+            fullWidthAt = newValue.second.second
         }
     }
 
