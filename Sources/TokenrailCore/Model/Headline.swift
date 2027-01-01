@@ -66,7 +66,13 @@ public struct Headline: Equatable, Sendable {
             return Headline("\(source.title) is at \(Format.percent(quota.used)) or more.", read ?? "", about: source)
         }
 
-        let unknown = limited.filter { $0.quotas.contains { !$0.isKnown } }
+        // Also a tool on a plan that hasn't told its limits at all. Billed
+        // sources have none.
+        let unknown = readings.filter { source in
+            if source.quotas.contains(where: { !$0.isKnown }) { return true }
+            if case .failed = source.state { return true }
+            return source.quotas.isEmpty && source.isEstimate
+        }
         let reset = tightest.resetsAt.map { ", resets \(clock.moment($0, now: now))" } ?? ""
         let detail = join(
             "The tightest is \(owner.title)’s \(limit): \(tightest.percentText)\(reset).",

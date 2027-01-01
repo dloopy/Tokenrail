@@ -77,7 +77,7 @@ struct DropView: View {
             .frame(width: DropState.bodyWidth, alignment: .top)
             .offset(x: state.bodyX, y: state.top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .mask(alignment: .topLeading) { shape }
+            .clipShape(shape) // a mask would jump to its final size
 
             if let neck = state.neck, state.mode != .closed {
                 HStack(spacing: 5) {

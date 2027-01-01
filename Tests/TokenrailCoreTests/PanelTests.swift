@@ -123,6 +123,15 @@ struct HeadlineTests {
         #expect(line.detail.hasSuffix("No reading from Codex."))
     }
 
+    @Test func aToolWithoutLimitsIsNeverCalledFine() {
+        let codex = reading("Codex", [weekly(0.3)])
+        for other in [reading("Claude", []), reading("Claude", [], state: .failed("No logs"))] {
+            let line = headline(codex, other)
+            #expect(line.text == "Nothing known runs out before it resets.")
+            #expect(line.detail.hasSuffix("No reading from Claude."))
+        }
+    }
+
     @Test func aMinimumIsSaidAsOne() {
         let line = headline(reading("Claude Code", [session(0.28), weekly(0.44, certainty: .atLeast)]))
         #expect(line.text == "Claude Code is at 44% or more.")
