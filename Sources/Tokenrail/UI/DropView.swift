@@ -54,7 +54,9 @@ struct DropView: View {
                 .contentShape(shape)
                 .onTapGesture { if case .note = state.mode { onOpen() } }
 
-            Group {
+            // Not a Group: that would hand the clipping to each case as it comes
+            // in, already at its final size.
+            ZStack(alignment: .top) {
                 switch state.mode {
                 case .closed:
                     EmptyView()
@@ -77,7 +79,7 @@ struct DropView: View {
             .frame(width: DropState.bodyWidth, alignment: .top)
             .offset(x: state.bodyX, y: state.top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipShape(shape) // a mask would jump to its final size
+            .clipShape(shape)
 
             if let neck = state.neck, state.mode != .closed {
                 HStack(spacing: 5) {
