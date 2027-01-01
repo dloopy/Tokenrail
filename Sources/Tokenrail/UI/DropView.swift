@@ -81,7 +81,7 @@ struct DropView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipShape(shape)
 
-            if let neck = state.neck, state.mode != .closed {
+            if let neck = state.neck {
                 HStack(spacing: 5) {
                     ItemRing(fraction: state.itemFraction, isMeasured: state.isItemMeasured)
                     Text(state.itemText).font(.system(size: NSFont.systemFontSize)).monospacedDigit().fixedSize()
@@ -91,7 +91,6 @@ struct DropView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { if state.mode == .open { onClose() } else { onOpen() } }
                 .offset(x: neck.lowerBound)
-                .transition(.opacity.animation(Theme.fade))
                 .accessibilityHidden(true)
             }
         }
