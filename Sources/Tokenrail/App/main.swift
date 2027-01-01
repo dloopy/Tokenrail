@@ -2,18 +2,18 @@ import AppKit
 import SwiftUI
 import TokenrailCore
 
-/// Menu-bar-less agent app (LSUIElement): the rail on the screen edge plus a
-/// status item that keeps the most urgent limit in sight.
+/// Agent app (LSUIElement): a status item that keeps the most urgent limit in
+/// sight, the panel that hangs from it and, if wanted, the rail on the edge.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel!
-    private var edge: EdgeController!
+    private var drop: DropController!
+    private var settingsWindow: SettingsWindow!
+    /// Only while the rail is on.
+    private var edge: EdgeController?
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
     private let notifier = Notifier()
-    private let glanceItem = NSMenuItem()
-    private lazy var toggleItem = item("Show Rail", #selector(toggleRail), key: "t", modifiers: [.control, .option])
-    private var isMenuOpen = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let support = SecureFile.supportDirectory()
@@ -21,18 +21,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             roots: LogUsageStore.defaultRoots(),
             indexURL: support.appending(path: "usage-index.plist")
         )
-        model = AppModel(store: SettingsStore(), secrets: KeychainSecretStore(), logStore: logStore)
-        edge = EdgeController(model: model)
+        model = AppModel(store: SettingsStore(), secrets: KeychainSecretStore(), logStore: logStore, trailURL: support.appending(path: "limit-trail.json"))
+        settingsWindow = SettingsWindow(model: model)
 
         model.onSettingsApplied = { [weak self] old, new in
             self?.apply(old: old, new: new)
         }
 
         model.onReadingsUpdated = { [weak self] in self?.readingsUpdated() }
-        notifier.onOpen = { [weak self] in
-            guard let model = self?.model, !model.isSticky else { return }
-            model.toggleSticky()
-        }
+        model.onSettingsOpened = { [weak self] in self?.settingsWindow.show() }
+        notifier.onOpen = { [weak self] in self?.drop.open() }
+        notifier.onDrop = { [weak self] in self?.drop.tell($0) ?? false }
 
         StatusLineInstaller.forgetIfRemoved()
         installEditMenu()
@@ -40,10 +39,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configureHotKey(enabled: model.settings.hotKeyEnabled)
         if model.settings.launchAtLogin != LoginItem.isEnabled { LoginItem.set(model.settings.launchAtLogin) }
 
-        edge.start()
+        updateRail()
         model.start()
         if wantsAlerts(model.settings) { notifier.requestPermission() }
-        observeSettingsSheet()
+        observeWaking()
+    }
+
+    /// The rail's panel and pointer tracking exist only while it's on.
+    private func updateRail() {
+        if model.settings.showsRail, edge == nil {
+            edge = EdgeController(model: model)
+            edge?.start()
+        } else if !model.settings.showsRail, let edge {
+            edge.stop()
+            self.edge = nil
+            model.isSticky = false
+            model.setExpanded(false)
+        }
+    }
+
+    private func observeWaking() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.reload() }
+        }
     }
 
     private func apply(old: Preferences, new: Preferences) {
@@ -52,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             model.loginItemFailed(error)
         }
         if wantsAlerts(new), !wantsAlerts(old) { notifier.requestPermission() }
+        updateRail()
         updateStatusButton()
     }
 
@@ -62,14 +81,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func readingsUpdated() {
         updateStatusButton()
-        if isMenuOpen { updateGlance() }
-        if wantsAlerts(model.shown) { notifier.update(model.readings) }
+        if wantsAlerts(model.shown) { notifier.update(model.readings, style: model.settings.alertStyle) }
     }
 
     private func configureHotKey(enabled: Bool) {
         if enabled {
             if hotKey == nil {
-                let key = HotKey { [weak self] in self?.model.toggleSticky() }
+                let key = HotKey { [weak self] in self?.drop.toggle() }
                 let isFree = key.register()
                 hotKey = isFree ? key : nil
                 model.isHotKeyTaken = !isFree
@@ -81,22 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Make the panel key while the sheet is open so its fields accept typing.
-    private func observeSettingsSheet() {
-        withObservationTracking {
-            _ = model.isSettingsOpen
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.model.isSettingsOpen { self.edge.settingsDidOpen() } else { self.edge.settingsDidClose() }
-                self.edge.track()
-                self.observeSettingsSheet()
-            }
-        }
-    }
-
     /// Never seen, as this app has no menu bar of its own, but it's what makes
-    /// ⌘C, ⌘V, ⌘A and ⌘Z work in text fields.
+    /// ⌘C, ⌘V, ⌘A and ⌘Z work in text fields, and ⌘W in Settings.
     private func installEditMenu() {
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -104,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let holder = NSMenuItem()
         holder.submenu = edit
@@ -119,18 +124,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.imagePosition = .imageLeading
         statusItem.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusItemPressed)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        drop = DropController(model: model, item: statusItem)
+        drop.onSettings = { [weak self] in self?.model.openSettings() }
         updateStatusButton()
+    }
 
+    @objc private func statusItemPressed() {
+        let event = NSApp.currentEvent
+        guard event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true else { return drop.toggle() }
+        drop.close()
+        // Set only for this click: with a menu, the item never reports one.
+        statusItem.menu = contextMenu()
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    private func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.delegate = self
-        menu.addItem(glanceItem)
-        menu.addItem(.separator())
-        menu.addItem(toggleItem)
-        menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(item("Refresh Now", #selector(refreshNow), key: "r"))
+        if model.settings.showsRail {
+            menu.addItem(item(model.isHeldOpen ? "Hide Rail" : "Show Rail", #selector(toggleRail), key: ""))
+        }
+        menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
         menu.addItem(item("Quit Tokenrail", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
-        statusItem.menu = menu
+        return menu
     }
 
     /// The ring fills to the most urgent limit, with its number beside it.
@@ -140,39 +161,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let summary = model.settings.menuBarDetail && shown.dataMode == .live
             ? MenuBarSummary.make(model.readings, currency: shown.currency.code, period: shown.period)
             : nil
-        button.image = Self.statusImage(fraction: summary?.fraction ?? 0.75)
+        button.image = Self.statusImage(fraction: summary?.fraction ?? 0.75, isMeasured: summary?.isMeasured ?? true)
         button.title = summary.map { " " + $0.text } ?? ""
         button.toolTip = summary?.detail
         button.setAccessibilityLabel(summary.map { "Tokenrail. \($0.detail)" } ?? "Tokenrail")
+        drop.update(text: summary?.text ?? "", fraction: summary?.fraction ?? 0.75, isMeasured: summary?.isMeasured ?? true)
     }
 
-    /// Built on opening, so countdowns are current, and again when the refresh
-    /// it starts has landed.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        updateGlance()
-        toggleItem.title = model.isHeldOpen ? "Hide Rail" : "Show Rail"
-        if model.settings.dataMode == .live { model.refresh() }
-    }
-
-    func menuWillOpen(_ menu: NSMenu) { isMenuOpen = true }
-    func menuDidClose(_ menu: NSMenu) { isMenuOpen = false }
-
-    private func updateGlance() {
-        let view = GlanceView(readings: model.readings, currency: model.shown.currency.code, period: model.shown.period)
-        let host: NSHostingView<GlanceView>
-        if let current = glanceItem.view as? NSHostingView<GlanceView> {
-            host = current
-            host.rootView = view
-        } else {
-            host = NSHostingView(rootView: view)
-            glanceItem.view = host
-        }
-        host.setFrameSize(host.fittingSize)
-    }
-
-    private func item(_ title: String, _ action: Selector, key: String, modifiers: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) -> NSMenuItem {
+    private func item(_ title: String, _ action: Selector, key: String, target: AnyObject? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        item.keyEquivalentModifierMask = modifiers
         item.target = target ?? self
         return item
     }
@@ -181,17 +178,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() { model.openSettings() }
     @objc private func refreshNow() { model.reloadEverything() }
 
-    /// Template glyph: a ring filled clockwise from the top.
-    private static func statusImage(fraction: Double) -> NSImage {
+    /// Template glyph: a ring filled clockwise from the top, or dashed when its
+    /// level is a guess.
+    private static func statusImage(fraction: Double, isMeasured: Bool) -> NSImage {
         let sweep = 360 * CGFloat(min(max(fraction, 0), 1))
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             let centre = NSPoint(x: rect.midX, y: rect.midY)
             let track = NSBezierPath()
             track.appendArc(withCenter: centre, radius: 6.5, startAngle: 0, endAngle: 360)
             track.lineWidth = 1.6
-            NSColor.black.withAlphaComponent(0.35).setStroke()
+            if !isMeasured { track.setLineDash([2, 2.2], count: 2, phase: 0) }
+            NSColor.black.withAlphaComponent(isMeasured ? 0.35 : 0.8).setStroke()
             track.stroke()
-            guard sweep > 0 else { return true }
+            guard sweep > 0, isMeasured else { return true }
             let arc = NSBezierPath()
             arc.appendArc(withCenter: centre, radius: 6.5, startAngle: 90, endAngle: 90 - sweep, clockwise: true)
             arc.lineWidth = 2.4

@@ -18,6 +18,8 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         public var kind: Kind
         public var title: String
         public var body: String
+        /// All of it in one short sentence, for the drop.
+        public var line: String
     }
 
     struct Entry: Codable, Equatable, Sendable {
@@ -39,7 +41,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
     static let resetNewsAge: TimeInterval = 12 * 3_600
 
     /// Updates the state from fresh readings and returns what to notify.
-    public mutating func evaluate(_ readings: [TrackerReading], now: Date = Date()) -> [Alert] {
+    public mutating func evaluate(_ readings: [TrackerReading], now: Date = Date(), clock: WallClock = .current) -> [Alert] {
         var alerts: [Alert] = []
 
         for (key, entry) in entries.sorted(by: { $0.key < $1.key }) where entry.resetsAt <= now {
@@ -49,8 +51,8 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
                let body = Self.resetBody(others, now: now) {
                 alerts.append(Alert(
                     id: "\(key)|reset", kind: .reset,
-                    title: "\(entry.source): \(entry.limit.lowercased()) reset",
-                    body: body
+                    title: "\(entry.source): \(QuotaUsage.phrase(entry.limit)) reset",
+                    body: body, line: "\(entry.source)’s \(QuotaUsage.phrase(entry.limit)) has reset."
                 ))
             }
         }
@@ -72,8 +74,10 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
                     entry.fired.insert(kind)
                     alerts.append(Alert(
                         id: "\(key)|\(kind.rawValue)", kind: kind,
-                        title: "\(reading.title): \(quota.percentText) of your \(quota.name.lowercased()) used",
-                        body: quota.paceText(now: now) ?? "Resets in \(Format.countdown(to: resetsAt, now: now))"
+                        title: "\(reading.title): \(quota.percentText) of your \(QuotaUsage.phrase(quota.name)) used",
+                        body: quota.paceText(now: now) ?? "Resets in \(Format.countdown(to: resetsAt, now: now))",
+                        line: Headline.warning(reading.title, quota, now: now, clock: clock)
+                            ?? "\(reading.title) is at \(quota.percentText) of its \(QuotaUsage.phrase(quota.name))."
                     ))
                 }
                 entries[key] = entry
@@ -90,7 +94,7 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
         }
         guard tightest.used < 1 else { return nil }
         let reset = tightest.resetsAt.map { ", resets in \(Format.countdown(to: $0, now: now))" } ?? ""
-        return "Your \(tightest.name.lowercased()) is at \(tightest.percentText)\(reset)."
+        return "Your \(QuotaUsage.phrase(tightest.name)) is at \(tightest.percentText)\(reset)."
     }
 
     static func due(_ quota: QuotaUsage, now: Date) -> Kind? {

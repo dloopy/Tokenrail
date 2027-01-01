@@ -220,25 +220,3 @@ struct SaveButton: View {
         .animation(Theme.fade, value: isEnabled)
     }
 }
-
-struct CloseButton: View {
-    let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.white.opacity(hovering ? 1 : 0.75))
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Color.white.opacity(hovering ? 0.14 : 0.08)))
-                .rotationEffect(.degrees(hovering && !reduceMotion ? 90 : 0))
-        }
-        .buttonStyle(PressScaleStyle(scale: 0.88))
-        .onHover { hovering = $0 }
-        .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: hovering)
-        .keyboardShortcut(.cancelAction)
-        .accessibilityLabel("Close settings")
-    }
-}

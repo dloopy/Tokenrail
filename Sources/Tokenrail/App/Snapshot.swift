@@ -85,15 +85,6 @@ enum SnapshotMode {
             QuotaUsage(name: "Weekly limit", used: 0.45, resetsAt: now.addingTimeInterval(1.75 * 86_400), windowMinutes: 10_080),
         ]
         let limited = liveModel(hover: "anthropic", claude: claudeLimited)
-        for (name, scheme) in [("menu-dark", ColorScheme.dark), ("menu-light", .light)] {
-            render(
-                GlanceView(readings: limited.readings, currency: .eur, period: .today, now: now)
-                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
-                    .environment(\.colorScheme, scheme),
-                to: outputDirectory.appending(path: "\(name).png")
-            )
-        }
-
         // The last reading is older than the last use: a minimum, and nothing.
         var claudeStale = claudeToday
         claudeStale.quotas = [
@@ -105,12 +96,6 @@ enum SnapshotMode {
         var claudeAssumed = claudeStale
         claudeAssumed.quotas[0].certainty = .assumed
         let stale = liveModel(hover: "anthropic", claude: claudeStale)
-        render(
-            GlanceView(readings: stale.readings, currency: .eur, period: .today, now: now)
-                .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
-            to: outputDirectory.appending(path: "menu-stale.png")
-        )
-
         func single(_ position: Double) -> AppModel {
             let m = makeModel {
                 $0.autoHide = false; $0.dataMode = .live; $0.railPosition = position
@@ -132,11 +117,6 @@ enum SnapshotMode {
             ("live-unread", liveModel(hover: "anthropic", claude: claudeUnread)),
             ("live-assumed", liveModel(hover: "anthropic", claude: claudeAssumed)),
             ("live-top", liveModel(hover: "openai")),
-            ("live-costs", {
-                let m = liveModel(hover: nil)
-                m.openSettings(.costs)
-                return m
-            }()),
             ("rail-card", {
                 let m = makeModel { $0.autoHide = false }
                 m.isExpanded = true
@@ -154,18 +134,86 @@ enum SnapshotMode {
                 m.hover("openai")
                 return m
             }()),
-            ("peek", makeModel { _ in }),
-            ("settings-sidebar", {
-                let m = makeModel { _ in }
-                m.openSettings(.sidebar)
-                return m
-            }()),
-            ("settings-costs", {
-                let m = makeModel { _ in }
-                m.openSettings(.costs)
-                return m
-            }()),
+            ("peek", makeModel { $0.showsRail = true }),
         ]
+
+        // The panel, in every state it can be in.
+        func panelModel(
+            claude: UsageSample, sources: [String] = ["openai", "anthropic", "google"], mode: DataMode = .live,
+            failing: TrackerOutcome? = nil, notice: Bool = false
+        ) -> AppModel {
+            let m = makeModel { prefs in
+                prefs.dataMode = mode
+                prefs.showsMoveNotice = notice
+                for i in prefs.trackers.indices { prefs.trackers[i].isVisible = sources.contains(prefs.trackers[i].id) }
+            }
+            guard mode == .live else { return m }
+            let outcomes: [String: TrackerOutcome] = ["openai": .sample(codex), "anthropic": failing ?? .sample(claude), "google": .sample(antigravity)]
+            m.loadForSnapshot(outcomes, trail: trail(to: m.readings(for: outcomes), now: now))
+            return m
+        }
+        /// Earlier readings on the way to these: work, a break, more work.
+        func trail(to readings: [TrackerReading], now: Date) -> LimitTrail {
+            var trail = LimitTrail()
+            let shape = [0.03, 0.1, 0.24, 0.3, 0.3, 0.31, 0.45, 0.6, 0.72, 0.9, 1]
+            for step in shape.indices {
+                for reading in readings {
+                    for quota in reading.quotas {
+                        guard let reset = quota.resetsAt, let minutes = quota.windowMinutes else { continue }
+                        let begin = reset.addingTimeInterval(-Double(minutes) * 60)
+                        let at = begin.addingTimeInterval(now.timeIntervalSince(begin) * Double(step + 1) / Double(shape.count))
+                        var earlier = reading, level = quota
+                        level.used *= shape[step]
+                        earlier.quotas = [level]
+                        trail.record([earlier], now: at)
+                    }
+                }
+            }
+            return trail
+        }
+        var claudeCalm = claudeLimited
+        claudeCalm.quotas[0].used = 0.31
+        func crowded(_ count: Int) -> AppModel {
+            makeModel { prefs in
+                prefs.dataMode = .manual
+                for n in 4...count {
+                    var extra = prefs.trackers[n - 4]
+                    extra.id = "extra\(n)"
+                    extra.name = "Model \(n)"
+                    extra.provider = .custom
+                    extra.accent = n == 4 ? .amber : .sky
+                    prefs.trackers.append(extra)
+                }
+            }
+        }
+        var claudeOut = claudeLimited
+        claudeOut.quotas[0].used = 1
+        let panels: [(String, some View)] = [
+            ("panel-calm", panel(panelModel(claude: claudeCalm), now: now)),
+            ("panel-risk", panel(panelModel(claude: claudeLimited), now: now)),
+            ("panel-risk-light-bar", panel(panelModel(claude: claudeLimited), isLight: true, now: now)),
+            ("panel-out", panel(panelModel(claude: claudeOut), now: now)),
+            ("panel-assumed", panel(panelModel(claude: claudeAssumed), now: now)),
+            ("panel-minimum", panel(panelModel(claude: claudeStale), now: now)),
+            ("panel-unread", panel(panelModel(claude: claudeUnread, sources: ["anthropic"]), now: now)),
+            ("panel-one-source", panel(panelModel(claude: claudeLimited, sources: ["anthropic"]), now: now)),
+            ("panel-money", panel(panelModel(claude: claudeToday, sources: ["anthropic"]), now: now)),
+            ("panel-two-sources", panel(panelModel(claude: claudeCalm, sources: ["openai", "anthropic"]), now: now)),
+            ("panel-four-sources", panel(crowded(4), now: now)),
+            ("panel-five-sources", panel(crowded(5), now: now)),
+            ("panel-failed", panel(panelModel(claude: claudeCalm, failing: .failure(.logsMissing("Claude Code"))), now: now)),
+            ("panel-nothing", panel(panelModel(claude: claudeCalm, sources: []), now: now)),
+            ("panel-demo", panel(panelModel(claude: claudeCalm, mode: .demo), now: now)),
+            ("panel-no-item", panel(panelModel(claude: claudeLimited, notice: true), hasNeck: false, now: now)),
+            ("panel-note", panel(panelModel(claude: claudeLimited), note: "Claude runs out around 21:40.", now: now)),
+        ]
+        for (name, view) in panels { render(view, to: outputDirectory.appending(path: "\(name).png")) }
+
+        for (name, tab, mode) in [("settings-general", SettingsTab.general, DataMode.live), ("settings-demo", .general, .demo), ("settings-costs", .costs, .live)] {
+            let m = makeModel { $0.dataMode = mode }
+            m.settingsTab = tab
+            render(SettingsSheet(model: m).frame(width: SettingsWindow.size.width, height: SettingsWindow.size.height), to: outputDirectory.appending(path: "\(name).png"))
+        }
 
         renderIcon(to: outputDirectory.appending(path: "AppIcon-1024.png"))
 
@@ -183,6 +231,39 @@ enum SnapshotMode {
 
             render(view, to: outputDirectory.appending(path: "\(name).png"))
         }
+    }
+
+    // MARK: The panel
+
+    /// The panel under a stretch of menu bar, as it sits on the screen.
+    @MainActor
+    private static func panel(_ model: AppModel, note: String? = nil, hasNeck: Bool = true, isLight: Bool = false, now: Date) -> some View {
+        let state = DropState(), width: CGFloat = 460
+        let summary = MenuBarSummary.make(model.readings, currency: model.shown.currency.code, period: model.shown.period, now: now)
+        state.itemText = model.shown.dataMode == .live ? summary?.text ?? "" : ""
+        state.itemFraction = summary?.fraction ?? 0.75
+        state.isItemMeasured = summary?.isMeasured ?? true
+        state.bodyX = (width - DropState.bodyWidth) / 2
+        let itemWidth = 40 + (state.itemText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
+        state.neck = hasNeck ? (width - itemWidth) / 2...(width + itemWidth) / 2 : nil
+        let height = note == nil
+            ? NSHostingView(rootView: DropContent(model: model, state: state).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+            : DropState.noteHeight
+        state.bodyHeight = height
+        state.settledHeight = height
+        state.inset = note.map(DropController.inset) ?? 0
+        state.mode = note.map { .note($0) } ?? .open
+        return ZStack(alignment: .top) {
+            LinearGradient(
+                colors: isLight ? [Color(white: 0.93), Color(red: 0.78, green: 0.84, blue: 0.88)]
+                    : [Color(red: 0.05, green: 0.16, blue: 0.17), Color(red: 0.03, green: 0.05, blue: 0.07)],
+                startPoint: .top, endPoint: .bottom
+            )
+            Rectangle().fill(isLight ? .white.opacity(0.5) : .black.opacity(0.25)).frame(height: state.barHeight)
+            DropView(model: model, state: state)
+        }
+        .frame(width: width, height: state.top + height + 50)
+        .transaction { $0.disablesAnimations = true }
     }
 
     @MainActor

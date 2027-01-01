@@ -47,6 +47,9 @@ public struct QuotaUsage: Identifiable, Equatable, Sendable {
     public var isKnown: Bool { certainty != .unknown }
 
     /// "44%", "44%+" for a minimum, "~0%" when assumed, "—" when unknown.
+    /// Its name inside a sentence: "weekly limit", but "Gemini 4 Hydrogen".
+    static func phrase(_ name: String) -> String { name.hasSuffix(" limit") ? name.lowercased() : name }
+
     public var percentText: String {
         switch certainty {
         case .current: Format.percent(used)

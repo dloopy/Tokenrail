@@ -45,6 +45,9 @@ struct ClockTests {
         #expect(madrid.time(at(5), now: now) == "01:50") // past midnight, still tonight
         #expect(madrid.time(at(34), now: now) == "Sunday 06:50")
         #expect(madrid.time(at(24 * 9), now: now) == "10 Jan")
+        #expect(madrid.brief(at(1), now: now) == "21:50")
+        #expect(madrid.brief(at(34), now: now) == "Sun 06:50")
+        #expect(madrid.brief(at(24 * 9), now: now) == "10 Jan")
         #expect(madrid.short(at(5), now: now) == "01:50")
         #expect(madrid.short(at(34), now: now) == "Sun")
         #expect(madrid.moment(at(1), now: now) == "at 21:50")
@@ -147,6 +150,38 @@ struct HeadlineTests {
         #expect(headline(slow).text == "Reading your usage…")
         #expect(headline(broken).text == "No numbers right now.")
         #expect(headline(broken).detail == "Codex: offline")
+    }
+}
+
+@Suite("The warning line and the ring")
+struct WarningTests {
+    @Test func saysTheSameAsThePanel() {
+        var alerts = LimitAlerts()
+        let risk = reading("Claude", [session(0.78)])
+        let due = alerts.evaluate([risk], now: now, clock: madrid)
+        #expect(due.map(\.line) == [headline(risk).text])
+        #expect(alerts.evaluate([risk], now: now, clock: madrid).isEmpty) // once per window
+    }
+
+    @Test func modelNamesKeepTheirCapitals() {
+        let quota = QuotaUsage(name: "Gemini 4 Hydrogen", used: 0.95, resetsAt: now.addingTimeInterval(48 * hour))
+        var alerts = LimitAlerts()
+        let due = alerts.evaluate([reading("Antigravity", [quota])], now: now, clock: madrid)
+        #expect(due.map(\.line) == ["Antigravity is at 95% of its Gemini 4 Hydrogen."])
+        #expect(headline(reading("Antigravity", [quota])).detail.contains("Gemini 4 Hydrogen: 95%"))
+    }
+
+    @Test func onlyAMeasuredLevelFillsTheRing() {
+        func isMeasured(_ certainty: QuotaUsage.Certainty) -> Bool? {
+            MenuBarSummary.make([reading("Claude", [session(0.3, certainty: certainty)])], currency: .eur, period: .today, now: now, clock: madrid)?.isMeasured
+        }
+        #expect(isMeasured(.current) == true && isMeasured(.atLeast) == true)
+        #expect(isMeasured(.assumed) == false && isMeasured(.unknown) == false)
+    }
+
+    @Test func voiceOverNeverHearsAGuessAsALevel() {
+        let spoken = reading("Claude", [session(0, certainty: .unknown), weekly(0.44, certainty: .atLeast)]).spokenSummary(currency: .eur)
+        #expect(spoken.hasPrefix("Claude, 5-hour limit unknown, Weekly limit at least 44% used"))
     }
 }
 

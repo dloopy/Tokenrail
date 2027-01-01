@@ -112,6 +112,8 @@ public struct MenuBarSummary: Equatable, Sendable {
     public var text: String
     /// Ring fill, 0 … 1.
     public var fraction: Double
+    /// The level was read, not assumed or missing.
+    public var isMeasured = true
     /// Spoken by VoiceOver and shown as the tooltip.
     public var detail: String
 
@@ -129,10 +131,10 @@ public struct MenuBarSummary: Equatable, Sendable {
                 text += date.timeIntervalSince(now) < 60 ? " · almost out" : " · out \(clock.short(date, now: now))"
             }
             let pace = quota.paceText(now: now).map { ". \($0)" } ?? ""
-            return MenuBarSummary(text: text, fraction: quota.used, detail: "\(owner.title) \(quota.name): \(quota.percentText) used\(pace)")
+            return MenuBarSummary(text: text, fraction: quota.used, isMeasured: quota.certainty == .current || quota.certainty == .atLeast, detail: "\(owner.title) \(quota.name): \(quota.percentText) used\(pace)")
         }
         if let unread = readings.first(where: { $0.state == .ready && !$0.quotas.isEmpty }) {
-            return MenuBarSummary(text: "—", fraction: 0, detail: "\(unread.title): no reading of your limits since you last used it")
+            return MenuBarSummary(text: "—", fraction: 0, isMeasured: false, detail: "\(unread.title): no reading of your limits since you last used it")
         }
         let priced = readings.filter { $0.state == .ready && $0.hasCost }
         guard !priced.isEmpty else { return nil }

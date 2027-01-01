@@ -22,6 +22,11 @@ public struct WallClock: Sendable {
         }
     }
 
+    /// Where there's little room: "21:40", "Sun 07:00" or "10 Jan".
+    public func brief(_ date: Date, now: Date = Date()) -> String {
+        distance(date, now) == .thisWeek ? "\(short(date, now: now)) \(hours(date))" : time(date, now: now)
+    }
+
     /// For the menu bar: "21:40", "Sun" or "10 Jan".
     public func short(_ date: Date, now: Date = Date()) -> String {
         switch distance(date, now) {

@@ -4,7 +4,7 @@ import SwiftUI
 import TokenrailCore
 
 enum SettingsTab: String, CaseIterable {
-    case sidebar = "Sidebar"
+    case general = "General"
     case costs = "Token costs"
 }
 
@@ -34,20 +34,22 @@ final class AppModel {
     private(set) var shown: Preferences
     private(set) var indexProgress: Double?
     private(set) var storedKeys: [SecretKey: String] = [:] // redacted forms only
+    /// What the plan limits were earlier in their windows, for the chart.
+    private(set) var trail = LimitTrail()
     /// ⌃⌥T couldn't be registered: another app has it.
     var isHotKeyTaken = false
 
     // MARK: Transient UI state
 
     var isExpanded = false
-    /// Opened by the hotkey or menu: stays open until dismissed the same way.
+    /// Opened from the menu: stays open until dismissed the same way.
     var isSticky = false
     var hoveredID: String?
     private(set) var lastCardIndex: Int = 0
     var isSettingsOpen = false {
         didSet { if !isSettingsOpen { draft = settings; saveState = .idle } }
     }
-    var settingsTab: SettingsTab = .sidebar
+    var settingsTab: SettingsTab = .general
     var saveState: SaveState = .idle
     var isDragging = false
     var dragPosition: Double?
@@ -58,6 +60,7 @@ final class AppModel {
     @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored private let logStore: LogUsageStore
     @ObservationIgnored private let live: any UsageSource
+    @ObservationIgnored private let trailURL: URL?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     /// Counts refreshes. Only the latest one may touch the state.
     @ObservationIgnored private var currentRefresh = 0
@@ -74,21 +77,26 @@ final class AppModel {
     @ObservationIgnored private var ticker: Timer?
     /// Fresh numbers have landed: menu bar and alerts follow.
     @ObservationIgnored var onReadingsUpdated: (() -> Void)?
+    @ObservationIgnored var onSettingsOpened: (() -> Void)?
     @ObservationIgnored var onSettingsApplied: ((_ old: Preferences, _ new: Preferences) -> Void)?
 
     static let refreshInterval: TimeInterval = 60
 
-    /// - Parameter live: replaces the real sources in tests.
-    init(store: SettingsStore, secrets: any SecretStore, logStore: LogUsageStore, live: (any UsageSource)? = nil) {
+    /// - Parameters:
+    ///   - trailURL: where the chart's readings are kept. `nil` keeps them in memory.
+    ///   - live: replaces the real sources in tests.
+    init(store: SettingsStore, secrets: any SecretStore, logStore: LogUsageStore, trailURL: URL? = nil, live: (any UsageSource)? = nil) {
         self.store = store
         self.secrets = secrets
         self.logStore = logStore
+        self.trailURL = trailURL
+        if let trailURL { trail = .load(from: trailURL) }
         self.live = live ?? LiveUsageSource(store: logStore, secrets: secrets)
         let loaded = store.load()
         settings = loaded
         draft = loaded
         shown = loaded
-        isExpanded = !loaded.autoHide
+        isExpanded = loaded.showsRail && !loaded.autoHide
         reloadKeyStatus()
         readings = ReadingBuilder.build(settings: loaded, outcomes: [:])
     }
@@ -96,7 +104,7 @@ final class AppModel {
     // MARK: Derived helpers
 
     var activeCardIndex: Int? {
-        guard isExpanded, !isSettingsOpen, !isDragging else { return nil }
+        guard isExpanded, !isDragging else { return nil }
         let id = hoveredID ?? settings.pinnedTrackerID
         return readings.firstIndex { $0.id == id }
     }
@@ -260,7 +268,16 @@ final class AppModel {
                 shown = settings
             }
         }
+        if settings.dataMode == .live { remember(fresh) }
         onReadingsUpdated?()
+    }
+
+    private func remember(_ readings: [TrackerReading]) {
+        var next = trail
+        next.record(readings)
+        guard next != trail else { return }
+        trail = next
+        if let trailURL { next.save(to: trailURL) }
     }
 
     /// Only the very first index takes long enough to replace the numbers.
@@ -274,8 +291,13 @@ final class AppModel {
     }
 
     /// Fixed outcomes, for offscreen snapshots.
-    func loadForSnapshot(_ outcomes: [String: TrackerOutcome]) {
+    func loadForSnapshot(_ outcomes: [String: TrackerOutcome], trail: LimitTrail = LimitTrail()) {
+        self.trail = trail
         publish(outcomes, for: settings, as: currentRefresh, now: Date())
+    }
+
+    func readings(for outcomes: [String: TrackerOutcome]) -> [TrackerReading] {
+        ReadingBuilder.build(settings: settings, outcomes: outcomes)
     }
 
     // MARK: Interactions
@@ -355,10 +377,8 @@ final class AppModel {
         // Opened again from the menu bar: keep unsaved edits.
         if !isSettingsOpen { draft = settings }
         if let tab { settingsTab = tab }
-        withAnimation(Theme.animation(Theme.morph)) {
-            isExpanded = true
-            isSettingsOpen = true
-        }
+        isSettingsOpen = true
+        onSettingsOpened?()
     }
 
     /// Another currency comes with its own rate: the one saved for it, or a
@@ -368,8 +388,12 @@ final class AppModel {
         draft.currency.perUSD = settings.currency.code == code ? settings.currency.perUSD : code.typicalPerUSD
     }
 
-    func closeSettings() {
-        withAnimation(Theme.animation(Theme.morph)) { isSettingsOpen = false }
+    func settingsClosed() { isSettingsOpen = false }
+
+    /// The panel has said where the rail went. Once is enough.
+    func noticeSeen() {
+        guard settings.showsMoveNotice else { return }
+        persistImmediate(settings.noticeSeen())
     }
 
     func commitDrag(_ position: Double) {
@@ -380,13 +404,14 @@ final class AppModel {
         isDragging = false
     }
 
-    /// Preferences that change outside the sheet (pin, rail position) save at once
+    /// Preferences that change outside the sheet (pin, rail position, notice) save at once
     /// and are mirrored into the draft so they never show as unsaved.
     private func persistImmediate(_ next: Preferences) {
         let clean = next.sanitized()
         settings = clean
         draft.pinnedTrackerID = clean.pinnedTrackerID
         draft.railPosition = clean.railPosition
+        draft.showsMoveNotice = clean.showsMoveNotice
         try? store.save(clean)
     }
 
@@ -403,7 +428,7 @@ final class AppModel {
         draft = clean
         Haptics.confirm()
         withAnimation(Theme.animation(Theme.snappy)) { saveState = .saved }
-        if !clean.autoHide { setExpanded(true) }
+        if clean.showsRail, !clean.autoHide { setExpanded(true) }
         onSettingsApplied?(old, clean)
         reload()
         Task { @MainActor [weak self] in

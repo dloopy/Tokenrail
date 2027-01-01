@@ -1,7 +1,7 @@
 import SwiftUI
 import TokenrailCore
 
-/// The sheet that unfolds from the gear: "Sidebar" and "Token costs" tabs.
+/// Everything in the Settings window: the "General" and "Token costs" tabs.
 /// Edits go to `model.draft` and apply on "Save changes".
 struct SettingsSheet: View {
     @Bindable var model: AppModel
@@ -12,13 +12,13 @@ struct SettingsSheet: View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 24)
-                .padding(.top, 22)
+                .padding(.top, 44) // below the window's close button
                 .padding(.bottom, 4)
 
             SnapshotSafeScroll {
                 Group {
                     switch model.settingsTab {
-                    case .sidebar: SidebarTab(model: model)
+                    case .general: GeneralTab(model: model)
                     case .costs: CostsTab(model: model)
                     }
                 }
@@ -36,18 +36,12 @@ struct SettingsSheet: View {
             )
 
             SaveButton(state: model.saveState, isEnabled: model.hasUnsavedChanges) { model.saveDraft() }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 24)
                 .padding(.top, 10)
-                .padding(.bottom, 26)
-                .padding(.trailing, 26) // clear the gear tucked into the corner
+                .padding(.bottom, 24)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .fill(LinearGradient(colors: [Theme.surfaceRaised, Theme.surface], startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
-                .shadow(color: .black.opacity(0.55), radius: 36, x: -10, y: 18)
-        )
-        .onExitCommand { model.closeSettings() }
+        .background(LinearGradient(colors: [Theme.surfaceRaised, Theme.surface], startPoint: .top, endPoint: .bottom))
+        .environment(\.colorScheme, .dark)
     }
 
     private var header: some View {
@@ -75,29 +69,19 @@ struct SettingsSheet: View {
                 .accessibilityAddTraits(selected ? [.isSelected, .isHeader] : [.isHeader])
             }
             Spacer()
-            CloseButton { model.closeSettings() }
         }
     }
 }
 
-// MARK: - Sidebar tab
+// MARK: - General tab
 
-private struct SidebarTab: View {
+private struct GeneralTab: View {
     @Bindable var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let symbol = model.draft.currency.code.symbol
         VStack(alignment: .leading, spacing: 18) {
-            group("Show on the rings") {
-                PillPicker(options: RingDisplay.allCases, selection: $model.draft.ringDisplay) {
-                    switch $0 {
-                    case .percent: "Percent"
-                    case .moneyAndPercent: "\(symbol) and %"
-                    case .tokens: "Tokens"
-                    }
-                }
-            }
             group("Usage data") {
                 PillPicker(options: DataMode.allCases, selection: $model.draft.dataMode) {
                     switch $0 {
@@ -125,7 +109,7 @@ private struct SidebarTab: View {
 
             group("Behavior") {
                 VStack(spacing: 12) {
-                    Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", model.isHotKeyTaken ? "Another app already uses it" : "Show or hide from anywhere") }
+                    Toggle(isOn: $model.draft.hotKeyEnabled) { rowLabel("Shortcut ⌃⌥T", model.isHotKeyTaken ? "Another app already uses it" : "Opens the panel from anywhere") }
                     if model.draft.dataMode == .live {
                         Toggle(isOn: $model.draft.menuBarDetail) { rowLabel("Usage in the menu bar", "The limit most likely to stop you, or your spend") }
                     }
@@ -136,6 +120,18 @@ private struct SidebarTab: View {
                     }
                 }
                 .toggleStyle(PillToggleStyle())
+            }
+
+            if model.draft.showsRail {
+                group("Under the rail’s rings") {
+                    PillPicker(options: RingDisplay.allCases, selection: $model.draft.ringDisplay) {
+                        switch $0 {
+                        case .percent: "Percent"
+                        case .moneyAndPercent: "\(symbol) and %"
+                        case .tokens: "Tokens"
+                        }
+                    }
+                }
             }
 
             if model.draft.dataMode == .live {
@@ -155,6 +151,7 @@ private struct SidebarTab: View {
             }
         }
         .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion), value: model.draft.dataMode)
+        .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion), value: model.draft.showsRail)
     }
 
     private var alertExplanation: String {

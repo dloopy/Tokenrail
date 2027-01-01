@@ -17,6 +17,9 @@ enum Theme {
 
     /// Expansion and card morphs. Slightly under-damped for a liquid settle.
     static let morph = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    /// The panel under the menu bar. It can be turned around halfway.
+    static let drop = Animation.spring(response: 0.34, dampingFraction: 1)
+    static let dropClose = Animation.spring(response: 0.2, dampingFraction: 1)
     static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.82)
     static let press = Animation.spring(response: 0.22, dampingFraction: 0.7)
     /// Hover highlights and other small fades.

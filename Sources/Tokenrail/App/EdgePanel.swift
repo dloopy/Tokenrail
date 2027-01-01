@@ -3,11 +3,8 @@ import SwiftUI
 import TokenrailCore
 
 /// Borderless, non-activating, transparent panel hugging the right screen
-/// edge. It floats over every Space and full-screen app, never steals focus
-/// on hover, and becomes key only while the settings sheet needs typing.
+/// edge. It floats over every Space and full-screen app, never takes focus.
 final class EdgePanel: NSPanel {
-    var allowsKey: () -> Bool = { false }
-
     init() {
         super.init(
             contentRect: .zero,
@@ -32,7 +29,7 @@ final class EdgePanel: NSPanel {
         titlebarAppearsTransparent = true
     }
 
-    override var canBecomeKey: Bool { allowsKey() }
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
@@ -56,7 +53,7 @@ final class EdgeController {
     private var poll: Timer?
     private var expandWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
-    private var observers: [any NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
 
     static let panelWidth: CGFloat = 640
     static let dwell: TimeInterval = 0.09
@@ -68,9 +65,6 @@ final class EdgeController {
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
-        panel.allowsKey = { [weak model] in
-            MainActor.assumeIsolated { model?.isSettingsOpen ?? false }
-        }
     }
 
     func start() {
@@ -87,20 +81,31 @@ final class EdgeController {
         }
 
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append((center, center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reposition() }
-        })
+        }))
         let workspace = NSWorkspace.shared.notificationCenter
-        observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.reposition()
-                self?.model.reload()
-            }
-        })
-        observers.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reposition() }
+        }))
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.panel.orderFrontRegardless() }
-        })
+        }))
         track()
+    }
+
+    /// Leaves nothing behind: no panel, no pointer tracking, no polling.
+    func stop() {
+        for monitor in [globalMonitor, localMonitor].compactMap(\.self) { NSEvent.removeMonitor(monitor) }
+        globalMonitor = nil
+        localMonitor = nil
+        for (center, observer) in observers { center.removeObserver(observer) }
+        observers = []
+        expandWork?.cancel()
+        cancelCollapse()
+        poll?.invalidate()
+        poll = nil
+        panel.close()
     }
 
     /// Full height of the screen's usable area, flush with its right edge.
@@ -123,7 +128,7 @@ final class EdgeController {
 
         panel.ignoresMouseEvents = !(inside || model.isDragging)
 
-        if model.isSettingsOpen || model.isDragging {
+        if model.isDragging {
             cancelCollapse()
             return
         }
@@ -153,9 +158,6 @@ final class EdgeController {
     }
 
     private func interactiveRects(_ layout: RailLayout) -> [CGRect] {
-        if model.isSettingsOpen {
-            return [layout.settingsRect.insetBy(dx: -4, dy: -4), layout.gearRect().insetBy(dx: -6, dy: -6)]
-        }
         guard model.isExpanded else { return [] }
         let span = layout.railSpan(withCardAt: model.activeCardIndex)
         var rail = layout.railRect()
@@ -206,7 +208,7 @@ final class EdgeController {
     /// tracking loop, Mission Control); a light poll while open keeps hover
     /// and collapse honest. Idle when collapsed.
     private func updatePolling() {
-        let needs = model.isExpanded || model.isSettingsOpen
+        let needs = model.isExpanded
         if needs, poll == nil {
             let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.track() }
@@ -218,20 +220,6 @@ final class EdgeController {
             timer.invalidate()
             poll = nil
         }
-    }
-
-    func settingsDidOpen() {
-        panel.ignoresMouseEvents = false
-        panel.makeKey()
-        updatePolling()
-    }
-
-    /// Gives typing back to the app underneath. AppKit only does that when the
-    /// key window leaves the screen.
-    func settingsDidClose() {
-        guard panel.isKeyWindow else { return }
-        panel.orderOut(nil)
-        panel.orderFrontRegardless()
     }
 }
 

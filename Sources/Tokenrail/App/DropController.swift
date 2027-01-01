@@ -1,0 +1,328 @@
+import AppKit
+import SwiftUI
+import TokenrailCore
+
+/// Sits above the menu bar, so the panel can hang from its item. Takes the
+/// keyboard while open, without bringing this app to the front.
+final class DropPanel: NSPanel {
+    var onCancel: () -> Void = {}
+    var takesKeyboard = false
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isMovable = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        isExcludedFromWindowsMenu = true
+        title = "Tokenrail"
+    }
+
+    override var canBecomeKey: Bool { takesKeyboard }
+    override var canBecomeMain: Bool { false }
+    /// AppKit would push it below the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override func cancelOperation(_ sender: Any?) { onCancel() }
+}
+
+/// Opens the panel under the menu bar item, closes it, and lets a warning
+/// drop out for a moment. Nothing exists on screen in between.
+@MainActor
+final class DropController {
+    private let model: AppModel
+    private let item: NSStatusItem
+    private let state = DropState()
+    private var panel: DropPanel?
+    private var host: NSHostingView<DropView>?
+    private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
+    private var monitors: [Any] = []
+    private var noteTimer: Timer?
+    private var hideWork: DispatchWorkItem?
+    /// Warnings that came while another one was showing.
+    private var next: [String] = []
+    var onSettings: () -> Void = {}
+
+    /// Around the body, for its shadow.
+    private static let margin: CGFloat = 48
+    private static let maxHeight: CGFloat = 760
+    static let noteDuration: TimeInterval = 5
+
+    init(model: AppModel, item: NSStatusItem) {
+        self.model = model
+        self.item = item
+    }
+
+    var isOpen: Bool { state.mode == .open }
+
+    // MARK: Opening and closing
+
+    func toggle() {
+        if isOpen { close() } else { open() }
+    }
+
+    func open() {
+        guard !isOpen, let panel = show() else { return }
+        stopNote()
+        if model.settings.dataMode == .live { model.refresh() }
+        state.selectedID = nil
+        panel.takesKeyboard = true
+        let height = contentHeight()
+        state.settledHeight = height
+        withAnimation(Theme.animation(Theme.drop)) {
+            state.mode = .open
+            state.bodyHeight = height
+            state.inset = 0
+        }
+        panel.makeKeyAndOrderFront(nil)
+        letClicksThrough()
+        watchForLeaving(panel)
+    }
+
+    func close() {
+        guard state.mode != .closed else { return }
+        stopNote()
+        stopWatching()
+        if isOpen { model.noticeSeen() }
+        next = []
+        giveKeyboardBack()
+        withAnimation(Theme.animation(Theme.dropClose)) {
+            state.mode = .closed
+            state.bodyHeight = 0
+        }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.state.mode == .closed else { return }
+                self.panel?.orderOut(nil)
+            }
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: work)
+    }
+
+    /// One sentence for a few seconds. `false` when nobody would see it: the
+    /// menu bar or its item is hidden.
+    func tell(_ text: String) -> Bool {
+        // Open already: the sentence is on top of it.
+        if isOpen { return true }
+        if case .note = state.mode {
+            next.append(text)
+            return true
+        }
+        guard place()?.neck != nil, let panel = show() else { return false }
+        panel.takesKeyboard = false
+        panel.ignoresMouseEvents = true
+        state.settledHeight = DropState.noteHeight
+        state.inset = Self.inset(for: text)
+        panel.orderFrontRegardless()
+        showNote(text)
+        return true
+    }
+
+    private func showNote(_ text: String) {
+        withAnimation(Theme.animation(Theme.drop)) {
+            state.mode = .note(text)
+            state.bodyHeight = DropState.noteHeight
+            state.inset = Self.inset(for: text)
+        }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+        var left = Self.noteDuration
+        stopNote()
+        // Only the note itself catches clicks. The pointer on it holds it.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel else { return }
+                self.letClicksThrough()
+                if panel.ignoresMouseEvents { left -= 0.1 }
+                guard left <= 0 else { return }
+                if self.next.isEmpty { self.close() } else { self.showNote(self.next.removeFirst()) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        noteTimer = timer
+    }
+
+    /// The numbers, and with them the item's width, have changed.
+    func update(text: String, fraction: Double, isMeasured: Bool) {
+        state.itemText = text
+        state.itemFraction = fraction
+        state.isItemMeasured = isMeasured
+        guard state.mode != .closed else { return }
+        // The item takes its new width on the next pass of the run loop.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.state.mode != .closed, let place = self.place() else { return }
+            self.move(to: place)
+        }
+    }
+
+    // MARK: Placement
+
+    private struct Place {
+        var screen: NSScreen
+        var barHeight: CGFloat
+        var bodyX: CGFloat
+        var neck: ClosedRange<CGFloat>?
+    }
+
+    private func place() -> Place? {
+        let window = item.button?.window
+        guard let screen = window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return nil }
+        let frame = window.map { $0.frame.minX - screen.frame.minX...max($0.frame.maxX, $0.frame.minX) - screen.frame.minX }
+        let notch = screen.safeAreaInsets.top > 0 ? screen.auxiliaryTopRightArea.map { $0.minX - screen.frame.minX } : nil
+        let layout = DropLayout.make(
+            item: frame.map { Double($0.lowerBound)...Double($0.upperBound) }, screenWidth: screen.frame.width,
+            notchRight: notch.map { Double($0) }, isBarVisible: Self.isMenuBarVisible(on: screen), bodyWidth: DropState.bodyWidth
+        )
+        let bar = max(screen.frame.maxY - screen.visibleFrame.maxY, screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+        return Place(screen: screen, barHeight: bar, bodyX: layout.bodyX, neck: layout.neck.map { CGFloat($0.lowerBound)...CGFloat($0.upperBound) })
+    }
+
+    /// In a full-screen app the menu bar slides away, and nothing says so but
+    /// its window.
+    private static func isMenuBarVisible(on screen: NSScreen) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+              let main = NSScreen.screens.first
+        else { return true }
+        // Quartz counts down from the top of the main screen.
+        let top = main.frame.maxY - screen.frame.maxY
+        return windows.contains { window in
+            guard window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow)),
+                  let bounds = (window[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
+            else { return false }
+            return abs(bounds.minY - top) < 2 && bounds.midX > screen.frame.minX && bounds.midX < screen.frame.maxX
+        }
+    }
+
+    /// Puts the (still empty) panel in place.
+    private func show() -> DropPanel? {
+        guard let place = place() else { return nil }
+        hideWork?.cancel()
+        let panel = panel ?? DropPanel()
+        let view = DropView(
+            model: model, state: state,
+            onClose: { [weak self] in self?.close() },
+            onOpen: { [weak self] in self?.open() },
+            onSettings: { [weak self] in
+                self?.close()
+                self?.onSettings()
+            },
+            onResize: { [weak self] in self?.resize($0) }
+        )
+        if let host {
+            host.rootView = view
+        } else {
+            let host = FirstMouseHostingView(rootView: view)
+            host.sizingOptions = []
+            panel.contentView = host
+            self.host = host
+        }
+        panel.onCancel = { [weak self] in self?.close() }
+        self.panel = panel
+        move(to: place)
+        host?.layoutSubtreeIfNeeded()
+        return panel
+    }
+
+    private func move(to place: Place) {
+        guard let panel else { return }
+        let screen = place.screen.frame
+        let left = min(place.bodyX, place.neck?.lowerBound ?? .infinity) - Self.margin
+        let right = max(place.bodyX + DropState.bodyWidth, place.neck?.upperBound ?? 0) + Self.margin
+        let height = min(Self.maxHeight, screen.height)
+        // Whole points, or the edges blur.
+        let x = left.rounded(.down)
+        panel.setFrame(NSRect(x: screen.minX + x, y: screen.maxY - height, width: (right - x).rounded(.up), height: height), display: true)
+        state.barHeight = place.barHeight
+        state.bodyX = place.bodyX - x
+        state.neck = place.neck.map { $0.lowerBound - x...$0.upperBound - x }
+    }
+
+    private func contentHeight() -> CGFloat {
+        let probe = NSHostingView(rootView: DropContent(model: model, state: state).fixedSize(horizontal: false, vertical: true))
+        return probe.fittingSize.height
+    }
+
+    /// Another source, or fresh numbers, need more or less room.
+    private func resize(_ height: CGFloat) {
+        guard isOpen, abs(height - state.bodyHeight) > 0.5 else { return }
+        state.settledHeight = height
+        withAnimation(Theme.animation(Theme.drop)) { state.bodyHeight = height }
+    }
+
+    // MARK: Leaving
+
+    /// A click anywhere else, another window taking the keyboard or another
+    /// Space: like a menu, it goes.
+    private func watchForLeaving(_ panel: DropPanel) {
+        stopWatching()
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        monitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in MainActor.assumeIsolated { self?.close() } },
+            NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in MainActor.assumeIsolated { self?.letClicksThrough() } },
+            NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+                MainActor.assumeIsolated { self?.letClicksThrough() }
+                return event
+            },
+        ].compactMap(\.self)
+        let leave: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.close() } }
+        let center = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
+        observers = [
+            (center, center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main, using: leave)),
+            (center, center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: leave)),
+            (workspace, workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: leave)),
+        ]
+    }
+
+    private func stopWatching() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        for (center, observer) in observers { center.removeObserver(observer) }
+        observers = []
+    }
+
+    // MARK: Note
+
+    private func stopNote() {
+        noteTimer?.invalidate()
+        noteTimer = nil
+    }
+
+    static func inset(for text: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let width = (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 44
+        return max(0, (DropState.bodyWidth - max(width, 180)) / 2)
+    }
+
+    // MARK: Pointer and keyboard
+
+    /// The window is larger than what it shows. Around that, clicks belong to
+    /// whatever is underneath.
+    private func letClicksThrough() {
+        guard let panel, state.mode != .closed else { return }
+        let mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
+        let body = CGRect(
+            x: state.bodyX + state.inset, y: state.top,
+            width: DropState.bodyWidth - state.inset * 2, height: state.bodyHeight
+        )
+        let neck = state.neck.map { CGRect(x: $0.lowerBound, y: 0, width: $0.upperBound - $0.lowerBound, height: state.barHeight) }
+        panel.ignoresMouseEvents = !(body.contains(point) || neck?.contains(point) == true)
+    }
+
+    /// Typing goes to the app in front again at once, not when the movement
+    /// ends. AppKit only does that when the key window leaves the screen.
+    private func giveKeyboardBack() {
+        guard let panel else { return }
+        panel.takesKeyboard = false
+        panel.ignoresMouseEvents = true
+        guard panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+}

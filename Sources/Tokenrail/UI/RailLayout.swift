@@ -25,7 +25,6 @@ struct RailLayout: Equatable {
     static let cardFillet: CGFloat = 22
     static let gearDiameter: CGFloat = 54
     static let gearGap: CGFloat = 16
-    static let settingsSize = CGSize(width: 408, height: 576)
     static let margin: CGFloat = 14
 
     var panelSize: CGSize
@@ -133,16 +132,6 @@ struct RailLayout: Equatable {
             x: centre.x - Self.gearDiameter / 2, y: centre.y - Self.gearDiameter / 2,
             width: Self.gearDiameter, height: Self.gearDiameter
         )
-    }
-
-    /// The settings sheet sits to the left of the gear, its bottom-right
-    /// corner tucked behind it as in the reference design.
-    var settingsRect: CGRect {
-        let size = Self.settingsSize
-        let maxX = edgeX - 22
-        var maxY = gearCentre().y + 6
-        maxY = min(max(maxY, size.height + Self.margin), panelSize.height - Self.margin)
-        return CGRect(x: maxX - size.width, y: maxY - size.height, width: size.width, height: size.height)
     }
 
     /// Strip along the screen edge that wakes the rail when the pointer

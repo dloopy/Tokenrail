@@ -1,8 +1,8 @@
 import SwiftUI
 import TokenrailCore
 
-/// Root of the edge panel: slab, rings, card, gear and settings sheet, all
-/// positioned from one `RailLayout` so drawing and hit-testing agree.
+/// Root of the edge panel: slab, rings, card, and gear, all positioned
+/// from one `RailLayout` so drawing and hit-testing agree.
 struct SidebarView: View {
     @Bindable var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,12 +20,12 @@ struct SidebarView: View {
     @ViewBuilder
     private func content(_ layout: RailLayout) -> some View {
         let readings = model.readings
-        let expanded = model.isExpanded && !model.isSettingsOpen
+        let expanded = model.isExpanded
         let cardIndex = model.activeCardIndex
         let span = layout.railSpan(withCardAt: cardIndex)
         let morph = Theme.animation(Theme.morph, reduceMotion: reduceMotion)
         let slab = RailShape(
-            railWidth: model.isSettingsOpen ? 0 : (expanded ? RailLayout.railWidth : RailLayout.peekWidth),
+            railWidth: expanded ? RailLayout.railWidth : RailLayout.peekWidth,
             railTop: span.top,
             railBottom: span.bottom,
             cardExtent: cardIndex == nil ? 0 : RailLayout.cardExtent,
@@ -45,7 +45,7 @@ struct SidebarView: View {
                 .shadow(color: .black.opacity(expanded ? 0.5 : 0.25), radius: expanded ? 28 : 8, x: -8, y: 10)
                 .animation(morph, value: slab.animatableData)
 
-            peekMeters(layout, readings: readings, visible: !expanded && !model.isSettingsOpen)
+            peekMeters(layout, readings: readings, visible: !expanded)
 
             ForEach(Array(readings.enumerated()), id: \.element.id) { index, reading in
                 ringCell(reading, index: index, layout: layout, expanded: expanded, isActive: cardIndex == index)
@@ -71,30 +71,12 @@ struct SidebarView: View {
                 )
             }
 
-            GearButton(isOpen: model.isSettingsOpen) {
-                if model.isSettingsOpen { model.closeSettings() } else { model.openSettings() }
-            }
+            GearButton { model.openSettings() }
             .position(layout.gearCentre(withCardAt: cardIndex))
-            .scaleEffect(expanded || model.isSettingsOpen ? 1 : 0.3, anchor: .trailing)
-            .opacity(expanded || model.isSettingsOpen ? 1 : 0)
-            .animation(morph.delay(expanded ? 0.06 : 0), value: expanded || model.isSettingsOpen)
-            .zIndex(3)
-
-            if model.isSettingsOpen {
-                let rect = layout.settingsRect
-                SettingsSheet(model: model)
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
-                    .transition(
-                        .asymmetric(
-                            insertion: .scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity),
-                            removal: .scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity)
-                        )
-                    )
-                    .zIndex(2)
-            }
+            .scaleEffect(expanded ? 1 : 0.3, anchor: .trailing)
+            .opacity(expanded ? 1 : 0)
+            .animation(morph.delay(expanded ? 0.06 : 0), value: expanded)
         }
-        .animation(morph, value: model.isSettingsOpen)
         .animation(morph, value: cardIndex)
     }
 
@@ -127,33 +109,9 @@ struct SidebarView: View {
             .gesture(dragGesture(layout))
             .allowsHitTesting(expanded)
             .accessibilityElement()
-            .accessibilityLabel(accessibilityLabel(for: reading))
+            .accessibilityLabel(reading.spokenSummary(currency: model.shown.currency.code))
             .accessibilityHint("Click to pin the details")
             .accessibilityAddTraits(.isButton)
-    }
-
-    private func accessibilityLabel(for reading: TrackerReading) -> String {
-        let code = model.shown.currency.code
-        switch reading.state {
-        case .ready where reading.isQuota, .loading where reading.hasLevel:
-            let limits = reading.quotas.map { quota in
-                switch quota.certainty {
-                case .current: "\(quota.name) \(Format.percent(quota.used)) used"
-                case .atLeast: "\(quota.name) at least \(Format.percent(quota.used)) used"
-                case .assumed: "\(quota.name) should have reset"
-                case .unknown: "\(quota.name) unknown"
-                }
-            }
-            let money = reading.hasCost && reading.state == .ready ? ["\(Format.money(reading.spent, currency: code)) at API prices"] : []
-            return ([reading.title] + limits + money).joined(separator: ", ")
-        case .ready:
-            return "\(reading.title), \(Format.percent(reading.fraction)) of budget used, "
-                + "\(Format.money(reading.spent, currency: code)) spent, \(Format.money(reading.left, currency: code)) left"
-        case .loading:
-            return "\(reading.title), loading"
-        case .failed(let why):
-            return "\(reading.title), unavailable: \(why)"
-        }
     }
 
     private func dragGesture(_ layout: RailLayout) -> some Gesture {
@@ -250,7 +208,6 @@ struct RingLabel: View {
 // MARK: - Gear
 
 struct GearButton: View {
-    let isOpen: Bool
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -264,8 +221,8 @@ struct GearButton: View {
                     .shadow(color: .black.opacity(0.45), radius: 14, x: -4, y: 6)
                 Image(systemName: "gearshape")
                     .font(.system(size: 21, weight: .medium))
-                    .foregroundStyle(.white.opacity(hovering || isOpen ? 1 : 0.85))
-                    .rotationEffect(.degrees(reduceMotion ? 0 : (isOpen ? 120 : (hovering ? 45 : 0))))
+                    .foregroundStyle(.white.opacity(hovering ? 1 : 0.85))
+                    .rotationEffect(.degrees(reduceMotion ? 0 : hovering ? 45 : 0))
             }
             .frame(width: RailLayout.gearDiameter, height: RailLayout.gearDiameter)
             .contentShape(Circle())
@@ -273,8 +230,7 @@ struct GearButton: View {
         .buttonStyle(PressScaleStyle())
         .onHover { hovering = $0 }
         .animation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion), value: hovering)
-        .animation(Theme.animation(Theme.morph, reduceMotion: reduceMotion), value: isOpen)
-        .accessibilityLabel(isOpen ? "Close settings" : "Settings")
+        .accessibilityLabel("Settings")
     }
 }
 

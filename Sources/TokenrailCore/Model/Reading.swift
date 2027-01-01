@@ -204,3 +204,29 @@ public enum ReadingBuilder {
         return ReadingTotals(spent: spent, budget: budget, left: left)
     }
 }
+
+extension TrackerReading {
+    /// What VoiceOver says for it.
+    public func spokenSummary(currency code: CurrencyCode) -> String {
+        switch state {
+        case .ready where isQuota, .loading where hasLevel:
+            let limits = quotas.map { quota in
+                switch quota.certainty {
+                case .current: "\(quota.name) \(Format.percent(quota.used)) used"
+                case .atLeast: "\(quota.name) at least \(Format.percent(quota.used)) used"
+                case .assumed: "\(quota.name) should have reset"
+                case .unknown: "\(quota.name) unknown"
+                }
+            }
+            let money = hasCost && state == .ready ? ["\(Format.money(spent, currency: code)) at API prices"] : []
+            return ([title] + limits + money).joined(separator: ", ")
+        case .ready:
+            return "\(title), \(Format.percent(fraction)) of budget used, "
+                + "\(Format.money(spent, currency: code)) spent, \(Format.money(left, currency: code)) left"
+        case .loading:
+            return "\(title), loading"
+        case .failed(let why):
+            return "\(title), unavailable: \(why)"
+        }
+    }
+}

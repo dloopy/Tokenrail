@@ -34,18 +34,18 @@ public struct Headline: Equatable, Sendable {
               let owner = known.first(where: { $0.quotas.contains(tightest) })
         else { return unread(limited) }
 
-        let limit = tightest.name.lowercased()
+        let limit = QuotaUsage.phrase(tightest.name)
+        let warning = warning(owner.title, tightest, now: now, clock: clock) ?? ""
         switch tightest.forecast(now: now) {
         case .usedUp:
-            let until = tightest.resetsAt.map { " until \(clock.time($0, now: now))" } ?? ""
             return Headline(
-                "\(owner.title) is used up\(until).", join("That’s your \(limit).", room(readings, besides: owner, now: now)),
+                warning, join("That’s your \(limit).", room(readings, besides: owner, now: now)),
                 about: owner, isWarning: true
             )
         case .runsOut(let date):
             let gap = tightest.resetsAt.map { "That’s \(Format.countdown(to: $0, now: date)) before your \(limit) resets." } ?? ""
             return Headline(
-                "\(owner.title) runs out around \(clock.time(date, now: now)).", join(gap, room(readings, besides: owner, now: now)),
+                warning, join(gap, room(readings, besides: owner, now: now)),
                 about: owner, isWarning: true
             )
         case .lasts, nil:
@@ -55,14 +55,14 @@ public struct Headline: Equatable, Sendable {
         if let (source, reset, ended) = justReset(known, now: now) {
             return Headline(
                 "\(source.title) should be fresh again.",
-                "Its \(reset.name.lowercased()) was due to reset \(clock.moment(ended, now: now)). The next reading will confirm it.",
+                "Its \(QuotaUsage.phrase(reset.name)) was due to reset \(clock.moment(ended, now: now)). The next reading will confirm it.",
                 about: source
             )
         }
 
         let minimums = known.flatMap { source in source.quotas.filter { $0.certainty == .atLeast }.map { (source, $0) } }
         if let (source, quota) = minimums.max(by: { $0.1.used < $1.1.used }) {
-            let read = quota.observedAt.map { "Its \(quota.name.lowercased()) was last read \(Format.age(of: $0, now: now)), and you’ve used it since." }
+            let read = quota.observedAt.map { "Its \(QuotaUsage.phrase(quota.name)) was last read \(Format.age(of: $0, now: now)), and you’ve used it since." }
             return Headline("\(source.title) is at \(Format.percent(quota.used)) or more.", read ?? "", about: source)
         }
 
@@ -85,6 +85,15 @@ public struct Headline: Equatable, Sendable {
             "It’s too early to tell how long this lasts."
         }
         return Headline(text, detail, about: owner)
+    }
+
+    /// What stops you, and when. `nil` for a limit that isn't forecast to.
+    static func warning(_ title: String, _ quota: QuotaUsage, now: Date, clock: WallClock) -> String? {
+        switch quota.forecast(now: now) {
+        case .usedUp: "\(title) is used up\(quota.resetsAt.map { " until \(clock.time($0, now: now))" } ?? "")."
+        case .runsOut(let date): "\(title) runs out around \(clock.time(date, now: now))."
+        case .lasts, nil: nil
+        }
     }
 
     private static func unread(_ sources: [TrackerReading]) -> Headline {
