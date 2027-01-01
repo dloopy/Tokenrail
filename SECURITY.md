@@ -85,8 +85,8 @@ design goal is that neither can leak, whether through the app, its files, or its
 
 - Release zips are normally built by GitHub Actions from a tagged commit, with actions pinned to exact commits, and
   carry a build attestation: `gh attestation verify Tokenrail-*.zip --owner dloopy`.
-- Some, such as 1.2.0, are built on the maintainer's Mac instead. Those have no attestation, and their release notes
-  say so. If you need that proof, build the tag from source.
+- If GitHub Actions isn't available, a release may be built on the maintainer's Mac instead. It has no attestation, and
+  its release notes say so. If you need that proof, build the tag from source.
 - They're ad-hoc signed and **not notarized**, so Apple hasn't scanned them and macOS warns on first launch.
   The signature shows the app is intact, not who made it. An attestation, when there is one, shows where it came from.
 

@@ -109,9 +109,6 @@ To check first that GitHub built your download from this source code, use the
 gh attestation verify Tokenrail-*.zip --owner dloopy
 ```
 
-Releases built on the maintainer's Mac (1.2.0 is one) have no attestation, so this check fails for them. Their
-notes say so.
-
 If you'd rather not bypass the warning, build it yourself.
 
 ### Build from source
