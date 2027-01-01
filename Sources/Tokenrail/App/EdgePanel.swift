@@ -142,7 +142,9 @@ final class EdgeController {
                 if model.hoveredID != nil { model.hover(nil) }
                 scheduleCollapse()
             }
-        } else if layout.hotZone.contains(local) {
+        } else if layout.hotZone.contains(local), NSEvent.pressedMouseButtons == 0 {
+            // Not while dragging: that's someone scrolling, selecting or
+            // resizing a window at the edge.
             scheduleExpand()
         } else {
             expandWork?.cancel()
@@ -171,7 +173,7 @@ final class EdgeController {
                 guard let self else { return }
                 self.expandWork = nil
                 let mouse = NSEvent.mouseLocation
-                guard mouse.x >= self.panel.frame.maxX - 4 else { return }
+                guard mouse.x >= self.panel.frame.maxX - 4, NSEvent.pressedMouseButtons == 0 else { return }
                 self.model.setExpanded(true)
                 self.updatePolling()
             }

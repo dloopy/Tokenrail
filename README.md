@@ -24,12 +24,13 @@ with what you've spent and what's left. Move away and everything tucks back into
 ## Features
 
 - **Always in sight.** The menu bar ring fills to the plan limit most likely to stop you, with its number
-  beside it (`72% · 1h 10m` means it runs out in 1h 10m). Click it for every limit and where your spend went.
-  Without plan limits it shows what you've spent.
+  beside it (`72% · out in 1h 10m`: at this pace it runs out before it resets). Click it for every limit and
+  where your spend went. Without plan limits it shows what you've spent.
 - **Pace, not just percent.** "On pace for 60% by reset" or "Runs out in 1h 10m, resets in 2h": each limit
   is projected at your average rate since its window opened. Nothing is claimed in the first 10% of a window.
 - **Honest about old readings.** Tools only report limits while they run. If you've used one well after its last
   reading (20 minutes or more), you see `44%+` (at least that much) or `—` (unknown), never an old number posing as today's.
+  Once a limit's reset time passes you see `~0%` until someone reads it again, as you may have used it on another device.
 - **Alerts that stay quiet.** A notification when a limit will run out before it resets, when it's nearly
   gone, and when one you'd almost used up starts over. Each fires once per window, and never for a limit
   that will last anyway.

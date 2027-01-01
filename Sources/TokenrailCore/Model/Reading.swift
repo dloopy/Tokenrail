@@ -81,8 +81,9 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// The ring shows a quota rather than money.
-    public var isQuota: Bool { bindingQuota != nil || !hasCost }
+    /// The ring shows a quota rather than money. It stays that way while the
+    /// level is unknown, so a ring never changes what it measures.
+    public var isQuota: Bool { !quotas.isEmpty || !hasCost }
 
     /// Spend relative to the budget. May exceed 1.
     public var budgetFraction: Double {
@@ -91,7 +92,7 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     }
 
     /// What the ring shows: the tightest quota, otherwise spend vs budget.
-    public var fraction: Double { bindingQuota?.used ?? budgetFraction }
+    public var fraction: Double { isQuota ? bindingQuota?.used ?? 0 : budgetFraction }
 
     public var left: Double { hasCost ? max(0, budget - spent) : 0 }
     public var overBy: Double { hasCost ? max(0, spent - budget) : 0 }

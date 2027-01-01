@@ -38,7 +38,7 @@ struct DetailCard: View {
         var lines: [Line] = reading.quotas.prefix(3).map { quota in
             Line(
                 id: "quota:" + quota.name, name: quota.name, value: quota.percentText, fill: quota.isKnown ? quota.used : 0,
-                detail: quota.isKnown
+                detail: quota.certainty == .assumed ? "should have reset" : quota.isKnown
                     ? quota.resetsAt.map { "↻ " + Format.countdown(to: $0) }
                     : quota.observedAt.map { "last read \(Format.age(of: $0))" }
             )
@@ -73,6 +73,7 @@ struct DetailCard: View {
             if let quota = reading.quotas.mostUrgent(), let pace = quota.paceText(withReset: false) {
                 return reading.quotas.count > 1 ? "\(quota.shortName): \(pace.prefix(1).lowercased())\(pace.dropFirst())" : pace
             }
+            if reading.bindingQuota == nil, reading.hasCost { return "No reading since you last used it" }
             // "44%+" needs explaining more than the ring does.
             if let quota = reading.bindingQuota, quota.certainty == .atLeast, let seen = quota.observedAt {
                 return "At least this much, read \(Format.age(of: seen))"
@@ -189,6 +190,11 @@ struct DetailCard: View {
                 Metric(value: Format.money(reading.spent, currency: currency), caption: "At API prices", number: reading.spent)
             } else if let reset = quota.resetsAt {
                 Metric(value: Format.countdown(to: reset), caption: "Until reset", number: reset.timeIntervalSinceReferenceDate)
+            }
+        } else if reading.isQuota {
+            Metric(value: "—", caption: "Limits unknown", number: 0)
+            if reading.hasCost {
+                Metric(value: Format.money(reading.spent, currency: currency), caption: "At API prices", number: reading.spent)
             }
         } else {
             Metric(value: Format.money(reading.spent, currency: currency), caption: "Spent", number: reading.spent)

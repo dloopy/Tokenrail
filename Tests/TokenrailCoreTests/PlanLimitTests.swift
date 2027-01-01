@@ -29,12 +29,17 @@ struct LimitCertaintyTests {
         #expect(quota.resetsAt == nil)
     }
 
-    @Test func aFinishedWindowIsEmptyWhenNothingRanSince() throws {
+    /// This Mac was idle, but the plan may have been used somewhere else.
+    @Test func aFinishedWindowIsOnlyAssumedEmptyUntilItsRead() throws {
         let old = limits(window(80, reset: t - 2 * hour, seen: t - 5 * hour))
         for activity in [nil, t - 4 * hour] {
             let quota = try only(old, activity: activity)
-            #expect(quota.certainty == .current && quota.used == 0 && quota.percentText == "0%")
+            #expect(quota.certainty == .assumed && quota.used == 0 && quota.percentText == "~0%")
+            #expect(quota.statusText(now: now) == "Should have reset, last read 5h ago")
+            #expect(LimitAlerts.due(quota, now: now) == nil)
         }
+        let read = try only(limits(window(0, reset: t + 3 * hour, seen: t - 60)), activity: nil)
+        #expect(read.certainty == .current && read.percentText == "0%")
     }
 
     @Test func useSinceTheReadingMakesItAMinimum() throws {
@@ -81,8 +86,12 @@ struct LimitCertaintyTests {
             id: "anthropic", title: "Claude Code", provider: .anthropic, accent: .coral, spent: 12.5, budget: 50, tokens: .zero,
             hasTokenCounts: true, series: [], sourceLabel: "", isEstimate: true, state: .ready, quotas: [unknown]
         )
-        #expect(reading.bindingQuota == nil && reading.fraction == 0.25)
-        #expect(MenuBarSummary.make([reading], currency: .eur, period: .today, now: now)?.text == "€12.50")
+        // The ring keeps its meaning: an unread limit is never swapped for money.
+        #expect(reading.bindingQuota == nil && reading.isQuota && reading.fraction == 0)
+        let bar = MenuBarSummary.make([reading], currency: .eur, period: .today, now: now)
+        #expect(bar?.text == "—" && bar?.fraction == 0)
+        #expect(bar?.detail == "Claude Code: no reading of your limits since you last used it")
+        #expect(!reading.isOverBudget)
         var alerts = LimitAlerts()
         #expect(alerts.evaluate([reading], now: now).isEmpty)
 

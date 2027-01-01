@@ -10,6 +10,10 @@ public struct QuotaUsage: Identifiable, Equatable, Sendable {
         case current
         /// Used since: the real level is this or higher.
         case atLeast
+        /// The window has ended and this Mac hasn't used it since, so it
+        /// should be empty. Nobody has checked, and the plan may have been
+        /// used on another device. Shown as "~0%".
+        case assumed
         /// Nothing sound to say. Shown as "—" and left out of every decision.
         case unknown
     }
@@ -40,11 +44,12 @@ public struct QuotaUsage: Identifiable, Equatable, Sendable {
 
     public var isKnown: Bool { certainty != .unknown }
 
-    /// "44%", "44%+" for a minimum, "—" when unknown.
+    /// "44%", "44%+" for a minimum, "~0%" when assumed, "—" when unknown.
     public var percentText: String {
         switch certainty {
         case .current: Format.percent(used)
         case .atLeast: used >= 1 ? Format.percent(used) : Format.percent(used) + "+"
+        case .assumed: "~" + Format.percent(used)
         case .unknown: "—"
         }
     }
@@ -195,7 +200,7 @@ public struct PlanLimits: Codable, Equatable, Sendable {
     /// Quotas as of `now`.
     /// - Parameter lastActivity: when the tool last used tokens on this Mac.
     ///   It tells "nothing happened since" (the reading holds, and a finished
-    ///   window is back to 0%) from "it's been used and nobody measured".
+    ///   window should be back to 0%) from "it's been used and nobody measured".
     public func quotas(now: Date, lastActivity: Date?) -> [QuotaUsage] {
         let time = now.timeIntervalSince1970
         let activity = lastActivity?.timeIntervalSince1970 ?? 0
@@ -207,7 +212,7 @@ public struct PlanLimits: Codable, Equatable, Sendable {
             if window.end <= time {
                 quota.used = 0
                 quota.resetsAt = nil
-                quota.certainty = activity > window.end ? .unknown : .current
+                quota.certainty = activity > window.end ? .unknown : .assumed
             } else if activity > window.observedAt + Self.reportingDelay {
                 // "At least 0%" is no information.
                 quota.certainty = window.usedPercent >= 0.5 ? .atLeast : .unknown

@@ -100,6 +100,10 @@ enum SnapshotMode {
             QuotaUsage(name: "5-hour limit", used: 0, resetsAt: nil, windowMinutes: 300, observedAt: now.addingTimeInterval(-2 * 86_400), certainty: .unknown),
             QuotaUsage(name: "Weekly limit", used: 0.44, resetsAt: now.addingTimeInterval(4.5 * 86_400), windowMinutes: 10_080, observedAt: now.addingTimeInterval(-2 * 86_400), certainty: .atLeast),
         ]
+        var claudeUnread = claudeStale
+        claudeUnread.quotas[1].certainty = .unknown
+        var claudeAssumed = claudeStale
+        claudeAssumed.quotas[0].certainty = .assumed
         let stale = liveModel(hover: "anthropic", claude: claudeStale)
         render(
             GlanceView(readings: stale.readings, currency: .eur, period: .today, now: now)
@@ -125,6 +129,8 @@ enum SnapshotMode {
             ("live-models", liveModel(hover: "anthropic")),
             ("live-models-7d", liveModel(hover: "anthropic", period: .last7Days, claude: claudeWeek)),
             ("live-quota", liveModel(hover: "google")),
+            ("live-unread", liveModel(hover: "anthropic", claude: claudeUnread)),
+            ("live-assumed", liveModel(hover: "anthropic", claude: claudeAssumed)),
             ("live-top", liveModel(hover: "openai")),
             ("live-costs", {
                 let m = liveModel(hover: nil)

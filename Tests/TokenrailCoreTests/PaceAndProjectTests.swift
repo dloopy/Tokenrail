@@ -65,7 +65,7 @@ struct PaceTests {
         let risky = QuotaUsage(name: "5-hour limit", used: 0.6, resetsAt: now.addingTimeInterval(3 * 3_600), windowMinutes: 300)
         #expect([safe, risky].mostUrgent(now: now)?.name == "5-hour limit")
         let bar = MenuBarSummary.make([reading([safe, risky])], currency: .eur, period: .today, now: now)
-        #expect(bar?.text == "60% · 1h 20m")
+        #expect(bar?.text == "60% · out in 1h 20m")
     }
 
     @Test func menuBarFallsBackToMoney() {
@@ -105,6 +105,22 @@ struct LimitAlertTests {
         var asleep = LimitAlerts()
         _ = asleep.evaluate([reading([weekly(0.95, elapsed: 5)])], now: now)
         #expect(asleep.evaluate([], now: after.addingTimeInterval(86_400)).isEmpty)
+    }
+
+    /// "You're back to a full allowance" is wrong when another limit still stops you.
+    @Test func aResetSaysWhatStillStandsInTheWay() {
+        func alerts(weekly used: Double) -> [LimitAlerts.Alert] {
+            func session(_ used: Double, resets: Double?) -> QuotaUsage {
+                QuotaUsage(name: "5-hour limit", used: used, resetsAt: resets.map(now.addingTimeInterval), windowMinutes: 300)
+            }
+            let long = weekly(used, elapsed: 5)
+            var alerts = LimitAlerts()
+            _ = alerts.evaluate([reading([session(0.95, resets: 60), long])], now: now)
+            return alerts.evaluate([reading([session(0, resets: nil), long])], now: now.addingTimeInterval(120)).filter { $0.kind == .reset }
+        }
+        #expect(alerts(weekly: 1).isEmpty) // still stopped, so no good news
+        #expect(alerts(weekly: 0.95).map(\.body) == ["Your weekly limit is at 95%, resets in 1d 23h."])
+        #expect(alerts(weekly: 0.4).map(\.body) == ["This limit starts again from zero."])
     }
 
     @Test func twoCapsOfTheSameLengthAlertOnceEach() throws {

@@ -49,7 +49,8 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 - Budgets: with `Tracker.autoBudget` (the default), local-log trackers in Live mode compare against
   `typicalDailyUSD`, the mean of *active* days over the 30 days before today, scaled to the period
   (`BudgetBasis.typicalDay`). Only fixed budgets can be "over"; beating your typical day is a busy day.
-- When a reading has plan limits, the ring shows the tightest one and money moves to the card.
+- When a reading has plan limits, the ring shows the tightest one and money moves to the card. If none of them is
+  known, the ring is empty and says "—": it never falls back to money, which would look like a level.
 - Claude Code's limits only reach the status line. `StatusLineInstaller` wraps `statusLine.command` as
   `i=$(cat); printf … | <tap> & printf … | { <original> }` plus a marker line, editing only that
   value's byte span (a tiny top-level JSON scanner), so the file's order and formatting survive.
@@ -58,8 +59,8 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 - Plan limits are only as fresh as the last time a tool reported them, so `LimitSources` combines two kinds:
   *pushed* (status line, Codex logs), which repeat what the tool last saw, and *polled* (Orca's readings), which
   asked the server and win when newer. `PlanLimits.quotas(now:lastActivity:)` then compares each reading with the
-  last logged use. No use since: it's `.current`, and a window that ended is back to 0%. Used more than 20 minutes
-  after the reading: `.atLeast` ("44%+"). Used after the window ended: `.unknown` ("—"), which is left out of the
+  last logged use. No use since: it's `.current`, and a window that ended is `.assumed` ("~0%"), since another
+  device may have used it. Used more than 20 minutes after the reading: `.atLeast` ("44%+"). Used after the window ended: `.unknown` ("—"), which is left out of the
   ring, the menu bar and alerts. Readings older than 7 days are ignored.
 - `PaceForecast` projects a limit at its average rate since the window opened, with the rate
   measured up to `observedAt` for an old reading, so it doesn't look like slow use. An "at least" reading can show

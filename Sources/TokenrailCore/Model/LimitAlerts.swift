@@ -44,11 +44,13 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
 
         for (key, entry) in entries.sorted(by: { $0.key < $1.key }) where entry.resetsAt <= now {
             entries[key] = nil
-            if entry.peak >= Self.resetWorthTelling, now.timeIntervalSince(entry.resetsAt) < Self.resetNewsAge {
+            let others = readings.first { key == "\($0.id)|\(entry.limit)" }?.quotas.filter { $0.isKnown && $0.name != entry.limit } ?? []
+            if entry.peak >= Self.resetWorthTelling, now.timeIntervalSince(entry.resetsAt) < Self.resetNewsAge,
+               let body = Self.resetBody(others, now: now) {
                 alerts.append(Alert(
                     id: "\(key)|reset", kind: .reset,
                     title: "\(entry.source): \(entry.limit.lowercased()) reset",
-                    body: "You're back to a full allowance."
+                    body: body
                 ))
             }
         }
@@ -78,6 +80,17 @@ public struct LimitAlerts: Codable, Equatable, Sendable {
             }
         }
         return alerts
+    }
+
+    /// What a reset changes for you, given the source's other limits. `nil`
+    /// when one of them still stops you: then it's no news.
+    private static func resetBody(_ others: [QuotaUsage], now: Date) -> String? {
+        guard let tightest = others.max(by: { $0.used < $1.used }), tightest.used >= nearlyOutLevel else {
+            return "This limit starts again from zero."
+        }
+        guard tightest.used < 1 else { return nil }
+        let reset = tightest.resetsAt.map { ", resets in \(Format.countdown(to: $0, now: now))" } ?? ""
+        return "Your \(tightest.name.lowercased()) is at \(tightest.percentText)\(reset)."
     }
 
     static func due(_ quota: QuotaUsage, now: Date) -> Kind? {

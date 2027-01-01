@@ -137,7 +137,12 @@ struct SidebarView: View {
         switch reading.state {
         case .ready where reading.isQuota, .loading where reading.hasLevel:
             let limits = reading.quotas.map { quota in
-                quota.isKnown ? "\(quota.name) \(quota.certainty == .atLeast ? "at least " : "")\(Format.percent(quota.used)) used" : "\(quota.name) unknown"
+                switch quota.certainty {
+                case .current: "\(quota.name) \(Format.percent(quota.used)) used"
+                case .atLeast: "\(quota.name) at least \(Format.percent(quota.used)) used"
+                case .assumed: "\(quota.name) should have reset"
+                case .unknown: "\(quota.name) unknown"
+                }
             }
             let money = reading.hasCost && reading.state == .ready ? ["\(Format.money(reading.spent, currency: code)) at API prices"] : []
             return ([reading.title] + limits + money).joined(separator: ", ")

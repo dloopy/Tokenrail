@@ -84,6 +84,7 @@ extension QuotaUsage {
         switch certainty {
         case .current: return reset.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         case .atLeast: return ["At least this much" + (seen.map { ", read \($0)" } ?? ""), reset].compactMap(\.self).joined(separator: " · ")
+        case .assumed: return "Should have reset" + (seen.map { ", last read \($0)" } ?? "")
         case .unknown: return "Used since the last reading" + (seen.map { ", \($0)" } ?? "")
         }
     }
@@ -115,15 +116,22 @@ public struct MenuBarSummary: Equatable, Sendable {
     public var detail: String
 
     /// The limit most likely to stop you or, without plan limits, what you
-    /// spent in the period. `nil` until something has loaded.
+    /// spent in the period. `nil` until something has loaded. Limits nobody has
+    /// read stay a "—": money in their place would look like a level.
     public static func make(_ readings: [TrackerReading], currency: CurrencyCode, period: UsagePeriod, now: Date = Date()) -> MenuBarSummary? {
         let limited = readings.filter(\.hasLevel)
         if let quota = limited.flatMap(\.quotas).mostUrgent(now: now),
            let owner = limited.first(where: { $0.quotas.contains(quota) }) {
             var text = quota.percentText
-            if case .runsOut(let date) = quota.forecast(now: now) { text += " · \(Format.countdown(to: date, now: now))" }
+            if case .runsOut(let date) = quota.forecast(now: now) {
+                let left = Format.countdown(to: date, now: now)
+                text += left == "now" ? " · almost out" : " · out in \(left)"
+            }
             let pace = quota.paceText(now: now).map { ". \($0)" } ?? ""
             return MenuBarSummary(text: text, fraction: quota.used, detail: "\(owner.title) \(quota.name): \(quota.percentText) used\(pace)")
+        }
+        if let unread = readings.first(where: { $0.state == .ready && !$0.quotas.isEmpty }) {
+            return MenuBarSummary(text: "—", fraction: 0, detail: "\(unread.title): no reading of your limits since you last used it")
         }
         let priced = readings.filter { $0.state == .ready && $0.hasCost }
         guard !priced.isEmpty else { return nil }
