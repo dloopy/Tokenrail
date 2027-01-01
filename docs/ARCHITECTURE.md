@@ -6,7 +6,8 @@ Sources/
 ├── TokenrailCore/            UI-free domain layer (100% unit-testable)
 │   ├── Model/                BrandMark, Preferences, Tracker, TokenCounts/TokenRates, PriceBook,
 │   │                         ModelNaming, ProjectNaming, UsagePeriod, PlanLimits/QuotaUsage, TrackerReading +
-│   │                         ReadingBuilder, PaceForecast + MenuBarSummary, LimitAlerts
+│   │                         ReadingBuilder, PaceForecast + MenuBarSummary, LimitAlerts, Headline,
+│   │                         LimitTrail + LimitChart, DropLayout
 │   ├── Sources/              UsageSource implementations
 │   │   ├── DemoAndManualSources.swift
 │   │   ├── LogLineParser.swift     Claude Code + Codex JSONL → LogUsageEvent
@@ -17,13 +18,15 @@ Sources/
 │   │   ├── ClaudeStatusLine.swift  the status line tap and its installer
 │   │   ├── Antigravity.swift       loopback language-server discovery + quota client
 │   │   └── LiveUsageSource.swift   routes each tracker to its connector
-│   └── Support/              Format, ISOTimestamp, SecureFile/SettingsStore, SecretStore, Zstd,
+│   └── Support/              Format, WallClock, ISOTimestamp, SecureFile/SettingsStore, SecretStore, Zstd,
 │                             SVGPath (path-data parser for the brand marks)
 └── Tokenrail/                AppKit + SwiftUI shell
-    ├── App/                  main (AppDelegate, status item), EdgePanel + EdgeController,
+    ├── App/                  main (AppDelegate, status item), DropController (the panel), SettingsWindow,
+    │                         EdgePanel + EdgeController (the optional rail),
     │                         Platform (Keychain, login item, hotkey, haptics), Notifier, Snapshot, Diagnostics
     ├── State/AppModel.swift  @Observable, @MainActor single source of truth
-    └── UI/                   RailLayout, RailShape, UsageRing, DetailCard, SettingsSheet, GlanceView, Controls
+    └── UI/                   DropView, DropShape, LimitRings, LimitChartView, SettingsSheet, Controls;
+                              the rail: SidebarView, RailLayout, RailShape, UsageRing, DetailCard
 ```
 
 ## Data flow
@@ -33,7 +36,7 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
                                                         │
                                    ReadingBuilder ◄─────┘   (currency, budget × days)
                                         │
-                                   [TrackerReading] ──► SidebarView / SettingsSheet
+                                   [TrackerReading] ──► DropView / SettingsSheet / SidebarView
 ```
 
 - `AppModel.refresh()` does nothing while a refresh is running; `reload()` starts over because something
@@ -68,7 +71,11 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
   soonest, then highest level; the menu bar and the card's pace line both follow it.
 - After each refresh `AppModel.onReadingsUpdated` updates the status item and, in Live mode, feeds
   `LimitAlerts`. That's a pure state machine (at most one alert of each kind per window) saved in
-  `limit-alerts.json`, so relaunching doesn't repeat an alert. `Notifier` only delivers.
+  `limit-alerts.json`, so relaunching doesn't repeat an alert. `Notifier` delivers: a line from the menu bar
+  (`DropController.tell`), or a macOS notification for resets, by choice, or when the item can't be seen.
+- Sources only report the present, so `LimitTrail` remembers the readings of each limit's current window for the
+  chart (at most 200 each, in `limit-trail.json`). `LimitChart` joins them from zero at the window's start and adds
+  the same average-rate forecast the menu bar uses, so the two never disagree.
 - `DetailCard.lines(for:)` decides the card's rows (at most five, the tail folded into "N other models").
   `AppModel.layout(for:)` feeds that count to `RailLayout`, so the slab's outline, the card and the hit
   area all grow together. `RailShape` animates the card's height along with its position.
@@ -81,7 +88,25 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
   APIs report whole UTC days, which `UTCDays` matches to the local period.
   Local logs are re-scanned every 60 s and on wake. Only appended bytes are read.
 
-## The edge panel
+## The panel
+
+`DropPanel` is a borderless, non-activating `NSPanel` at `.popUpMenu` level, above the menu bar, so that its neck can
+cover the status item. It becomes key while open, for Escape and the arrow keys, without bringing the app to the
+front. It exists on screen only while something shows.
+
+- `DropShape` is one outline. Only its height opens it: the width follows from that, so the text is never cut off at
+  the sides. Opening and closing are springs without bounce, so they can be reversed halfway.
+- `Headline` decides the sentence. The order of its cases is the point: never claim more than the readings do.
+- `DropLayout` places it. macOS hides items that don't fit behind the notch and doesn't say so, so the item's own
+  position is compared with the notch. In a full-screen app the menu bar's window is missing. Either way there's no
+  neck, and the panel opens at the top right.
+- The window is larger than the outline, for the shadow. `letClicksThrough` sets `ignoresMouseEvents` around it.
+- The warning line never becomes key. It waits while the pointer is on it, and clicking it opens the panel.
+
+## The rail
+
+Created only while **Rail on the screen edge** is on, and `EdgeController.stop()` takes all of it down again.
+
 
 `EdgePanel` is a borderless, non-activating, transparent `NSPanel` (`.floating`, all Spaces, full-screen
 auxiliary), as tall as the screen's visible frame and flush with its right edge. It prefers the built-in
@@ -96,7 +121,7 @@ only while open) it:
 4. expands after a 90 ms dwell in the edge hot zone, collapses after a 450 ms grace period, and maps the
    hovered cell to a ring.
 
-The panel only becomes key while the settings sheet is open, which is when text fields need typing.
+It never becomes key. Settings has a window of its own.
 
 ## The liquid shape
 

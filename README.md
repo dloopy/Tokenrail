@@ -1,51 +1,43 @@
 # Tokenrail
 
-**Will my AI plan last until it resets, and what is eating it?** Tokenrail answers that from your menu
-bar and the edge of your screen.
+**Will my AI plan last until it resets, and what is eating it?** Tokenrail answers that from your menu bar.
 
-It's a liquid black rail welded to the right edge of your Mac, with one budget ring per model.
-Touch the edge and the rail flows out. Hover a ring and a card grows out of the slab
-with what you've spent and what's left. Move away and everything tucks back into a hairline.
+Nothing else is on your screen until you ask, or until it matters. Click the ring in the menu bar and a panel
+drops from it with the answer in one sentence, then every limit, where this one is heading and where your spend went.
 
 <p align="center">
-  <img src="docs/images/rail-card.png" width="360" alt="Rail with the Claude card extruded">
-  <img src="docs/images/settings-costs.png" width="360" alt="Token costs sheet">
+  <img src="docs/images/panel-risk.png" width="360" alt="The panel: Claude Code runs out before its limit resets, with a chart of the limit and spend per project">
+  <img src="docs/images/panel-calm.png" width="360" alt="The panel when nothing is about to run out">
 </p>
 
 <p align="center">
-  <img src="docs/images/live-models-7d.png" width="360" alt="Live mode: Claude Code over 7 days, split by model, against a typical week">
-  <img src="docs/images/live-top.png" width="360" alt="Live mode: Codex card with plan limits and models">
-</p>
-
-<p align="center">
-  <img src="docs/images/menu-dark.png" width="300" alt="Menu bar summary: limits with their pace, and spend per project">
+  <img src="docs/images/panel-note.png" width="360" alt="The warning: one line that drops from the menu bar for five seconds">
+  <img src="docs/images/rail-card.png" width="360" alt="The optional rail on the screen edge">
 </p>
 
 ## Features
 
 - **Always in sight.** The menu bar ring fills to the plan limit most likely to stop you, with its number
-  beside it (`72% · out in 1h 10m`: at this pace it runs out before it resets). Click it for every limit and
-  where your spend went. Without plan limits it shows what you've spent.
-- **Pace, not just percent.** "On pace for 60% by reset" or "Runs out in 1h 10m, resets in 2h": each limit
-  is projected at your average rate since its window opened. Nothing is claimed in the first 10% of a window.
+  beside it (`72% · out 21:40`: at this pace it runs out before it resets). Without plan limits it shows what
+  you've spent.
+- **An answer first.** "Claude Code runs out around 21:40." or "Nothing runs out before it resets.", and who
+  still has room. **⌃⌥T** opens it from anywhere, Escape or a click elsewhere closes it.
+- **See where it's heading.** A chart runs from the start of the limit's window to its reset: what was read, now,
+  and the rest at your average rate so far. Slide along it, or use the arrow keys, for the level at any time.
+  Nothing is projected in the first 10% of a window.
 - **Honest about old readings.** Tools only report limits while they run. If you've used one well after its last
   reading (20 minutes or more), you see `44%+` (at least that much) or `—` (unknown), never an old number posing as today's.
   Once a limit's reset time passes you see `~0%` until someone reads it again, as you may have used it on another device.
-- **Alerts that stay quiet.** A notification when a limit will run out before it resets, when it's nearly
-  gone, and when one you'd almost used up starts over. Each fires once per window, and never for a limit
-  that will last anyway.
+- **Warnings that stay quiet.** When a limit will run out before it resets, or is nearly gone, one line drops
+  from the menu bar for five seconds. It never takes focus, comes once per window, and never for a limit that will
+  last anyway. In a full-screen app you get a notification instead. Prefer notifications, or nothing? That's a setting.
 - **Where it went.** Claude Code and Codex spend per project folder, including tools that run agents in the
   background.
-- **Edge-native.** No Dock icon and no window to manage. The rail sleeps as three hairline meters on the
-  screen edge and wakes on touch (with a 90 ms dwell, so a quick pass doesn't trigger it). It floats over
-  every Space and full-screen app and never takes focus from what you're doing.
-- **Liquid geometry.** The rail, its concave fillets and the extruding card are a single animatable path.
-  The outline itself morphs (it isn't a crossfade): the card swells from a droplet, slides between rings,
-  and stretches the rail when it opens near the ends.
-- **Microinteractions.** Rings fill in a stagger with a glowing tip, and a white overflow lap appears when
-  you're over budget. Numbers roll with `numericText`. The Claude mark spins while hovered. Force Touch
-  haptics tick as you move between rings and confirm a pin or a save. The gear turns as the settings
-  sheet unfolds from it.
+- **One liquid shape.** The panel is a single outline with a neck in the menu bar. It swells out of it, and you can
+  turn it around halfway.
+- **A rail, if you want one.** Turn on **Rail on the screen edge** in Settings and a black rail with a ring per
+  model slides out when the pointer touches the right edge. Hover a ring for its card, click to pin it, drag to move
+  the rail. It's off by default, and then no part of it runs.
 - **Three data modes.**
   - **Demo:** deterministic sample data. With the defaults it reproduces the reference design exactly
     (€0.58 / €2.44 / €2.60).
@@ -65,19 +57,13 @@ with what you've spent and what's left. Move away and everything tucks back into
       Keychain. These figures are billed amounts.
     - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The
       Google ring then shows the share of your allowance used, and the card shows the time until it resets.
-- **Numbers that explain themselves.** Each Live card says what its ring measures ("Ring: 13% of a
-  typical day", "Ring shows the tightest limit"). Without a budget of your own, local-log rings compare
-  against your **typical active day** over the last 30 days, so a ring reads "a normal day" out of the box
-  instead of a few euros of demo budget. A **period chip** in the card header steps through Today, 7 days
-  and 30 days.
-- **Every model, not just one.** In Live mode each card lists the models behind its ring (Claude Fable,
-  Opus, Sonnet… or each Gemini quota) with their spend and a share bar. The card grows to fit, and the
-  *Token costs* table shows the same split.
+- **Spend with something to compare it to.** Without plan limits or a budget of your own, local-log rings compare
+  against your **typical active day** over the last 30 days.
+- **Every model, not just one.** In Live mode the *Token costs* table in Settings, and the rail's cards, list the
+  models behind each ring (Claude Fable, Opus, Sonnet… or each Gemini quota) with their spend.
 - **Fast.** The first index of ~32 GB of transcripts takes ~28 s on an M1 Pro (longer with more history or a
   busy Mac). After that, each refresh reads only the new bytes (~0.1 s), and reopening the app shows the last
   index straight away while it catches up.
-- **Click a ring** to pin its card. **Drag the rail** to slide it along the edge. **⌃⌥T** shows or hides it
-  from anywhere.
 - Respects **Reduce Motion**, labels every ring for **VoiceOver**, and supports € / $ / £.
 
 ## Private by design
@@ -121,8 +107,8 @@ scripts/build-app.sh            # → build/Tokenrail.app (release, hardened run
 scripts/build-app.sh --install  # also copies it to /Applications and launches it
 ```
 
-The menu bar ring opens the summary, plus Settings, Refresh Now and Quit. macOS asks once whether Tokenrail
-may send notifications; both the menu bar number and the alerts can be turned off in Settings.
+Click the menu bar ring for the panel; right-click it for Refresh Now, Settings and Quit. macOS asks once whether
+Tokenrail may send notifications, which it uses for resets and when the menu bar is hidden.
 
 ### Uninstall
 
@@ -135,13 +121,15 @@ may send notifications; both the menu bar number and the alerts can be turned of
 | Do | Get |
 | --- | --- |
 | Glance at the menu bar | The limit most likely to stop you |
-| Click the menu bar ring | Every limit with its pace, and spend per project |
-| Push the pointer against the right screen edge | The rail flows out |
-| Hover a ring | Its card extrudes: spent, left, the split per model, source, sparkline |
-| Click a ring or the pin | The card stays open |
-| Drag the rail vertically | It moves along the edge (remembered) |
-| Click the gear | Settings: *Sidebar* and *Token costs* |
-| ⌃⌥T | Show or hide from anywhere |
+| Click the menu bar ring, or press ⌃⌥T | The panel: can you keep going, and why |
+| Click a ring in the panel | That source's limits and spend |
+| Slide along the chart, or ← → | The level at that time |
+| Escape, or click anywhere else | It closes |
+| Right-click the menu bar ring | Refresh Now, Settings, Quit |
+| With the rail on: touch the right screen edge | The rail slides out |
+
+If your menu bar is full, macOS hides items behind the notch without saying so. ⌃⌥T then opens the panel at the
+top right.
 
 ### Going live
 

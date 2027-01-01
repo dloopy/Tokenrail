@@ -1,6 +1,7 @@
 # Tokenrail: Claude Code memory (the folder is still called Mac-widget)
 
-Edge-docked macOS rail showing AI token spend per model as budget rings. See README.md.
+macOS menu bar app: will my AI plan last until it resets? A panel drops from its item; the edge rail is optional
+and off by default. See README.md.
 
 ## Build & Test
 
@@ -18,7 +19,7 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 
 - `TokenrailCore`: pure domain layer, no AppKit/SwiftUI. All logic that can be tested lives here.
 - `Tokenrail`: AppKit/SwiftUI shell. `AppModel` (@MainActor @Observable) is the single source of truth.
-- `RailLayout` is the shared geometry for drawing and hit-testing. Change it there, never in a view.
+- `DropController` owns the panel, `EdgeController` the optional rail (`RailLayout` is its shared geometry).
 - Details: docs/ARCHITECTURE.md. Threat model: SECURITY.md.
 
 ## Conventions
@@ -30,6 +31,12 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 
 ## Known Traps
 
+- macOS hides menu bar items behind the notch without saying so (`occlusionState` is no help): `DropLayout` compares
+  positions. A menu bar is often nearly full, so keep the item's text short.
+- Once `ignoresMouseEvents` has been set, a window catches clicks on its clear parts too: see `letClicksThrough`.
+- `.animation(_, value:)` would also take over the outline's spring. `DropView` fades with `.animation(_:body:)`.
+- To try a build without touching the real data, set `CFFIXED_USER_HOME` and turn `launchAtLogin` off in its settings.
+- Lowercase a limit's name only through `QuotaUsage.phrase`: some are model names.
 - `ImageRenderer` can't draw `ScrollView` content. Snapshot mode swaps in `SnapshotSafeScroll`.
 - `screencapture` from the terminal returns black without Screen Recording permission. Use `--snapshot`.
 - Ad-hoc re-signing changes the code signature, so macOS re-prompts for Keychain access after each rebuild.

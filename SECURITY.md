@@ -68,6 +68,8 @@ design goal is that neither can leak, whether through the app, its files, or its
   enforced on every write) and are written atomically. A corrupt settings file is moved aside and never partially trusted.
   Every loaded value is sanitised: finite numbers, bounded ranges, unique ids, valid connectors.
 
+- `limit-trail.json` (0600) holds the levels of your current plan limits over time, for the chart. A limit's readings
+  are dropped when it resets.
 - `limit-alerts.json` (0600) holds limit names, levels and reset times. Notifications are local, and their text
   contains only a tool name, a limit and times, never project names.
 
