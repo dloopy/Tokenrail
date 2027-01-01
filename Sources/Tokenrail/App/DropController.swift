@@ -183,8 +183,8 @@ final class DropController {
         return Place(screen: screen, barHeight: bar, bodyX: layout.bodyX, neck: layout.neck.map { CGFloat($0.lowerBound)...CGFloat($0.upperBound) })
     }
 
-    /// In a full-screen app the menu bar slides away, and nothing says so but
-    /// its window.
+    /// In a full-screen app the menu bar slides away, and nothing says so: on a
+    /// Mac with a notch even the bar's own window stays. Its items do go.
     private static func isMenuBarVisible(on screen: NSScreen) -> Bool {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
               let main = NSScreen.screens.first
@@ -192,7 +192,7 @@ final class DropController {
         // Quartz counts down from the top of the main screen.
         let top = main.frame.maxY - screen.frame.maxY
         return windows.contains { window in
-            guard window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow)),
+            guard window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.statusWindow)),
                   let bounds = (window[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
             else { return false }
             return abs(bounds.minY - top) < 2 && bounds.midX > screen.frame.minX && bounds.midX < screen.frame.maxX

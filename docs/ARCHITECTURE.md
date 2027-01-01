@@ -98,7 +98,8 @@ front. It exists on screen only while something shows.
   the sides. Opening and closing are springs without bounce, so they can be reversed halfway.
 - `Headline` decides the sentence. The order of its cases is the point: never claim more than the readings do.
 - `DropLayout` places it. macOS hides items that don't fit behind the notch and doesn't say so, so the item's own
-  position is compared with the notch. In a full-screen app the menu bar's window is missing. Either way there's no
+  position is compared with the notch. In a full-screen app the menu bar's items have no windows on screen (the bar itself
+  may still report one). Either way there's no
   neck, and the panel opens at the top right.
 - The window is larger than the outline, for the shadow. `letClicksThrough` sets `ignoresMouseEvents` around it.
 - The warning line never becomes key. It waits while the pointer is on it, and clicking it opens the panel.

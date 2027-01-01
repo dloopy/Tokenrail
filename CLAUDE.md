@@ -33,6 +33,7 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 
 - macOS hides menu bar items behind the notch without saying so (`occlusionState` is no help): `DropLayout` compares
   positions. A menu bar is often nearly full, so keep the item's text short.
+- On a notch Mac the menu bar's window (layer 24) stays "on screen" in a full-screen app. Its items (layer 25) don't.
 - Once `ignoresMouseEvents` has been set, a window catches clicks on its clear parts too: see `letClicksThrough`.
 - `.animation(_, value:)` would also take over the outline's spring. `DropView` fades with `.animation(_:body:)`.
 - To try a build without touching the real data, set `CFFIXED_USER_HOME` and turn `launchAtLogin` off in its settings.

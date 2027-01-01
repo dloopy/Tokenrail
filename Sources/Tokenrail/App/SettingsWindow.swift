@@ -24,6 +24,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         // An agent app has to ask for the keyboard.
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        // In case macOS didn't let it: the window should still be in sight.
+        window.orderFrontRegardless()
     }
 
     private func make() -> NSWindow {
@@ -39,6 +41,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentView = NSHostingView(rootView: SettingsSheet(model: model).ignoresSafeArea())
         window.setContentSize(Self.size)
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.center()
         window.delegate = self
         return window
