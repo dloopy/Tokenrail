@@ -9,7 +9,7 @@ struct LimitChartView: View {
     let accent: Accent
     let isMinimum: Bool
     let clock: WallClock
-    /// The moment pointed at.
+    /// The moment pointed at. `nil` is the present, which moves on.
     @Binding var asked: Date?
     @FocusState private var isFocused: Bool
 
@@ -56,15 +56,16 @@ struct LimitChartView: View {
     private var window: TimeInterval { chart.end.timeIntervalSince(chart.start) }
     private func x(_ date: Date, _ width: CGFloat) -> CGFloat { width * date.timeIntervalSince(chart.start) / window }
     private func y(_ used: Double) -> CGFloat { Self.plot.upperBound - (Self.plot.upperBound - Self.plot.lowerBound) * min(max(used, 0), 1) }
-    private func date(at x: CGFloat, _ width: CGFloat) -> Date {
+    private func date(at x: CGFloat, _ width: CGFloat) -> Date? {
         let date = chart.start.addingTimeInterval(window * min(max(x / max(width, 1), 0), 1))
         // Easy to land on: the present is what you come back to.
-        return abs(date.timeIntervalSince(chart.now)) < window * 0.012 ? chart.now : date
+        return abs(date.timeIntervalSince(chart.now)) < window * 0.012 ? nil : date
     }
 
     private func step(_ direction: Double) -> KeyPress.Result {
         let step: TimeInterval = window > 86_400 ? 3_600 : 300
-        asked = min(max((asked ?? chart.now).addingTimeInterval(direction * step), chart.start), chart.end)
+        let next = min(max((asked ?? chart.now).addingTimeInterval(direction * step), chart.start), chart.end)
+        asked = abs(next.timeIntervalSince(chart.now)) < step / 2 ? nil : next
         return .handled
     }
 

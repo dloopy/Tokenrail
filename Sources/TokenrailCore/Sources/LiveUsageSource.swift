@@ -73,6 +73,7 @@ public struct LiveUsageSource: UsageSource {
             let history = DateInterval(start: calendar.date(byAdding: .day, value: -30, to: today) ?? today, end: today.addingTimeInterval(-1))
             sample.typicalDailyUSD = Self.typicalDay(await store.buckets(kind: kind, in: history), tracker: tracker, calendar: calendar)
             sample.quotas = quotas
+            sample.isCatchingUp = await !store.hasScanned
             if let start = quotas.compactMap(\.windowStart).min() {
                 sample.activity = Self.activity(await store.buckets(kind: kind, in: DateInterval(start: min(start, now), end: now)), tracker: tracker)
             }
@@ -110,14 +111,31 @@ public struct LiveUsageSource: UsageSource {
         }
     }
 
+    /// Published model rates first, the tracker's otherwise. Remembers each
+    /// model: there are thousands of buckets, and a model without a published
+    /// price is slow to look up.
+    private struct Prices {
+        let fallback: TokenRates
+        private var known: [String: TokenRates] = [:]
+
+        init(fallback: TokenRates) { self.fallback = fallback }
+
+        mutating func cost(of bucket: UsageBucket) -> Double {
+            if let rates = known[bucket.model] { return rates.cost(of: bucket.tokens) }
+            let rates = PriceBook.rates(forModel: bucket.model) ?? fallback
+            known[bucket.model] = rates
+            return rates.cost(of: bucket.tokens)
+        }
+    }
+
     /// Mean spend per active day (a day with any usage), so idle days don't
     /// make a normal working day look like a spike.
     static func typicalDay(_ buckets: [UsageBucket], tracker: Tracker, calendar: Calendar) -> Double? {
-        let fallback = tracker.rates.sanitized()
+        var prices = Prices(fallback: tracker.rates.sanitized())
         var byDay: [Date: Double] = [:]
         for bucket in buckets {
             let day = calendar.startOfDay(for: bucket.start)
-            byDay[day, default: 0] += (PriceBook.rates(forModel: bucket.model) ?? fallback).cost(of: bucket.tokens)
+            byDay[day, default: 0] += prices.cost(of: bucket)
         }
         let active = byDay.values.filter { $0 > 0.005 }
         guard !active.isEmpty else { return nil }
@@ -126,11 +144,11 @@ public struct LiveUsageSource: UsageSource {
 
     static func activity(_ buckets: [UsageBucket], tracker: Tracker) -> [ActivitySlice] {
         struct Key: Hashable { var quarter: Int32, project: String }
-        let fallback = tracker.rates.sanitized()
+        var prices = Prices(fallback: tracker.rates.sanitized())
         var spent: [Key: Double] = [:]
         for bucket in buckets {
             spent[Key(quarter: bucket.quarter, project: bucket.project ?? "Unknown"), default: 0] +=
-                (PriceBook.rates(forModel: bucket.model) ?? fallback).cost(of: bucket.tokens)
+                prices.cost(of: bucket)
         }
         return spent.map { ActivitySlice(quarter: $0.key.quarter, project: $0.key.project, spent: $0.value) }
             .sorted { ($0.quarter, $0.project) < ($1.quarter, $1.project) }
@@ -145,11 +163,10 @@ public struct LiveUsageSource: UsageSource {
         var byModel: [String: ModelUsage] = [:]
         var byProject: [String: Double] = [:]
         var series = Array(repeating: 0.0, count: starts.count)
-        let fallback = tracker.rates.sanitized()
+        var prices = Prices(fallback: tracker.rates.sanitized())
 
         for bucket in buckets {
-            let rates = PriceBook.rates(forModel: bucket.model) ?? fallback
-            let bucketCost = rates.cost(of: bucket.tokens)
+            let bucketCost = prices.cost(of: bucket)
             tokens += bucket.tokens
             cost += bucketCost
             byProject[bucket.project ?? "Unknown", default: 0] += bucketCost

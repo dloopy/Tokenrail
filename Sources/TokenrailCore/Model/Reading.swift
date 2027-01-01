@@ -56,6 +56,8 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
     public var projects: [ProjectLine] = []
     /// The same by quarter of an hour, since the longest limit's window began.
     public var activity: [ActivitySlice] = []
+    /// Recent use may still be missing: the logs haven't been read since launch.
+    public var isCatchingUp = false
     /// Plan limits or quotas. The ring shows the tightest known one, since
     /// that's what actually stops you; money stays in the card.
     public var quotas: [QuotaUsage] = []
@@ -139,6 +141,7 @@ public enum ReadingBuilder {
                 reading.isEstimate = sample.isEstimate
                 reading.state = .ready
                 reading.quotas = sample.quotas
+                reading.isCatchingUp = sample.isCatchingUp
                 if !sample.hasCost {
                     reading.hasCost = false
                     reading.budget = 0
@@ -189,9 +192,12 @@ public enum ReadingBuilder {
     }
 
     /// Spend per project in a stretch of time, to the quarter of an hour. Every
-    /// quarter belongs to just one of two neighbouring stretches.
-    public static func projects(of reading: TrackerReading, in span: DateInterval, limit: Int = .max) -> [ProjectLine] {
-        let quarters = UsageBucket.quarter(at: span.start.timeIntervalSince1970)..<UsageBucket.quarter(at: span.end.timeIntervalSince1970)
+    /// quarter belongs to just one of two neighbouring stretches, and the
+    /// current one to the stretch that isn't over.
+    public static func projects(of reading: TrackerReading, in span: DateInterval, now: Date = Date(), limit: Int = .max) -> [ProjectLine] {
+        let first = UsageBucket.quarter(at: span.start.timeIntervalSince1970)
+        let end = span.end > now ? UsageBucket.quarter(at: now.timeIntervalSince1970) + 1 : UsageBucket.quarter(at: span.end.timeIntervalSince1970)
+        let quarters = first..<max(first, end)
         var spent: [String: Double] = [:]
         for slice in reading.activity where quarters.contains(slice.quarter) { spent[slice.project, default: 0] += slice.spent }
         return lines(spent, limit: limit)

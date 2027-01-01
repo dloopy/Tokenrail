@@ -50,6 +50,8 @@ public struct UsageSample: Equatable, Sendable {
     public var projects: [ProjectUsage]
     /// Since the longest plan limit's window began, USD. Only local logs know it.
     public var activity: [ActivitySlice] = []
+    /// From a saved index, before the logs have been read since launch.
+    public var isCatchingUp = false
     /// Plan limits, or per-model quotas. `hasCost` says whether there's money too.
     public var quotas: [QuotaUsage]
     /// Cost per sparkline bucket, USD.

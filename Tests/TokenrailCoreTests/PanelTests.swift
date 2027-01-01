@@ -405,6 +405,12 @@ struct LimitChartTests {
         #expect(charted([session(0.1), weekly(0.3)], "5-hour limit") == "5-hour limit")
         #expect(charted([session(0, certainty: .unknown), weekly(0.5)], "5-hour limit") == "Weekly limit")
         #expect(charted([session(0, resetsIn: nil, certainty: .assumed)]) == nil && charted([]) == nil)
+        // The number's own limit can't be charted: no chart of another in its place, until you ask.
+        #expect(charted([session(0.9, resetsIn: nil), weekly(0.3)]) == nil)
+        #expect(charted([session(0.9, resetsIn: nil), weekly(0.3)], "Weekly limit") == "Weekly limit")
+        // One that has just reset gives way, in the number too.
+        let passed = reading("a", [session(0.95, resetsIn: -0.01), weekly(0.3)])
+        #expect(passed.numberedQuota(now: now)?.name == "Weekly limit" && passed.chartedQuota(now: now)?.name == "Weekly limit")
         #expect(session(0.1).windowLabel == "5-hour" && weekly(0.1).windowLabel == "weekly")
         #expect(QuotaUsage(name: "Gemini 4 Hydrogen", used: 0, resetsAt: nil).windowLabel == nil)
     }
@@ -435,6 +441,28 @@ struct LimitChartTests {
         #expect(lines(90, 120).isEmpty)
         // Neighbouring stretches never count a quarter of an hour twice.
         #expect(lines(3, 33) == ["web 75%", "app 25%"] && lines(33, 63) == ["web 100%"])
+    }
+
+    /// A window that starts at 17:37, now 18:05, used at 18:02.
+    @Test func theLatestUseIsInTheLatestStretch() {
+        let hour18 = (now.timeIntervalSince1970 / 3600).rounded(.down) * 3600
+        func at(_ minutes: Double) -> Date { Date(timeIntervalSince1970: hour18 + minutes * 60) }
+        var source = reading("Claude", [session(0.5)])
+        source.activity = [ActivitySlice(quarter: UsageBucket.quarter(at: at(2).timeIntervalSince1970), project: "web", spent: 5)]
+        func names(_ from: Double, _ to: Double, now: Double) -> [String] {
+            ReadingBuilder.projects(of: source, in: DateInterval(start: at(from), end: at(to)), now: at(now)).map(\.name)
+        }
+        #expect(names(-23, 7, now: 5) == ["web"])
+        #expect(names(-293, 7, now: 5) == ["web"]) // the window's last minutes
+        #expect(names(-23, 7, now: 40).isEmpty && names(7, 37, now: 40).isEmpty == false)
+    }
+
+    @Test func roomNeedsMoreProofEarlyInAWindow() {
+        func room(_ used: Double, resetsIn: Double) -> Int {
+            Headline.withRoom([reading("a", [session(0.9)]), reading("b", [session(used, resetsIn: resetsIn)])], besides: "a", now: now).read.count
+        }
+        #expect(room(0.7, resetsIn: 4.8) == 0 && room(0.3, resetsIn: 4.8) == 1)
+        #expect(room(0.7, resetsIn: 0.5) == 1)
     }
 }
 

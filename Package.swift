@@ -36,6 +36,10 @@ let package = Package(
             dependencies: ["TokenrailCore"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(
+            name: "TokenrailTests",
+            dependencies: ["Tokenrail", "TokenrailCore"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

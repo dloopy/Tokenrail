@@ -113,7 +113,7 @@ public actor LogUsageStore {
     /// There are numbers to show: a saved index was loaded or a scan is done.
     public private(set) var hasIndex = false
     /// The logs have been read since launch, so nothing recent is missing.
-    private var hasScanned = false
+    public private(set) var hasScanned = false
 
     /// - Parameters:
     ///   - roots: Directory to scan per log kind. Missing directories are fine.

@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeWaking()
     }
 
+    /// A change made a moment ago may not be saved yet.
+    func applicationWillTerminate(_ notification: Notification) { model.settingsClosed() }
+
     /// The rail's panel and pointer tracking exist only while it's on.
     private func updateRail() {
         if model.settings.showsRail, edge == nil {

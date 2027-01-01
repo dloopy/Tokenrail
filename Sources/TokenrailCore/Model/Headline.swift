@@ -165,7 +165,9 @@ public struct Headline: Equatable, Sendable {
     static func withRoom(_ readings: [TrackerReading], besides id: String, now: Date) -> (read: [TrackerReading], assumed: [TrackerReading]) {
         let free = readings.filter { other in
             other.id != id && other.hasLevel && !other.quotas.isEmpty && other.quotas.allSatisfy {
-                $0.isKnown && $0.certainty != .atLeast && $0.used < roomLevel && !$0.isAtRisk(now: now)
+                // Too early in its window to tell where it's heading: be stricter.
+                let isEarly = $0.windowMinutes != nil && $0.forecast(now: now) == nil
+                return $0.isKnown && $0.certainty != .atLeast && $0.used < (isEarly ? roomLevel / 2 : roomLevel) && !$0.isAtRisk(now: now)
             }
         }
         let read = free.filter { $0.quotas.allSatisfy { $0.certainty == .current } }

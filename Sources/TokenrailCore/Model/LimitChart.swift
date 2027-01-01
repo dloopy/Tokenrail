@@ -142,11 +142,16 @@ extension LimitChart {
 }
 
 extension TrackerReading {
-    /// What the panel charts: the limit you asked for, or else the one the menu
-    /// bar and the number under the ring are about.
+    /// The limit behind the number under the ring: the one you asked to chart,
+    /// or else the same as in the menu bar.
+    public func numberedQuota(preferring name: String? = nil, now: Date = Date()) -> QuotaUsage? {
+        quotas.first { $0.name == name && $0.isChartable(now: now) } ?? quotas.mostUrgent(now: now)
+    }
+
+    /// What the panel charts: that same limit, never another. `nil` if its
+    /// window isn't known.
     public func chartedQuota(preferring name: String? = nil, now: Date = Date()) -> QuotaUsage? {
-        let chartable = quotas.filter { $0.isChartable(now: now) }
-        return chartable.first { $0.name == name } ?? chartable.mostUrgent(now: now)
+        numberedQuota(preferring: name, now: now).flatMap { $0.isChartable(now: now) ? $0 : nil }
     }
 
     /// Every limit in a place of its own: the shortest window first. Quotas per

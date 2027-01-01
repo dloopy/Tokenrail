@@ -217,7 +217,7 @@ struct DropContent: View {
             if readings.count > 1 {
                 HStack(spacing: 6) {
                     ForEach(readings) { reading in
-                        SourceButton(reading: reading, quota: reading.numbered(preferring: state.charted[reading.id], now: now), currency: shown.currency.code, isSelected: reading.id == selected?.id, ring: readings.count > 3 ? 46 : 62) {
+                        SourceButton(reading: reading, quota: reading.numberedQuota(preferring: state.charted[reading.id], now: now), currency: shown.currency.code, isSelected: reading.id == selected?.id, ring: readings.count > 3 ? 46 : 62) {
                             state.selectedID = reading.id
                         }
                     }
@@ -257,14 +257,6 @@ struct DropContent: View {
 
 private struct PanelDivider: View {
     var body: some View { Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.vertical, 12) }
-}
-
-private extension TrackerReading {
-    /// The limit behind the number under the ring. Unless you chart another,
-    /// the same one as in the menu bar.
-    func numbered(preferring name: String?, now: Date) -> QuotaUsage? {
-        quotas.first { $0.name == name && $0.isChartable(now: now) } ?? quotas.mostUrgent(now: now)
-    }
 }
 
 private struct QuietButtonStyle: ButtonStyle {
@@ -452,11 +444,11 @@ private struct SpendSection: View {
 
     var body: some View {
         let stretch = inspected.flatMap { chart?.stretch(at: $0) }
-        let all = chart.map { ReadingBuilder.projects(of: reading, in: DateInterval(start: $0.start, end: $0.end), limit: Self.maxProjects) }
+        let all = chart.map { ReadingBuilder.projects(of: reading, in: DateInterval(start: $0.start, end: $0.end), now: $0.now, limit: Self.maxProjects) }
             ?? ReadingBuilder.projects([reading], limit: Self.maxProjects)
-        let part = stretch.map { ReadingBuilder.projects(of: reading, in: $0, limit: Self.maxProjects) }
+        let part = stretch.map { ReadingBuilder.projects(of: reading, in: $0, now: chart?.now ?? Date(), limit: Self.maxProjects) }
         // Used, but not here.
-        let isElsewhere = all.isEmpty && (chart?.measured.last?.used ?? 0) > 0.005
+        let isElsewhere = all.isEmpty && !reading.isCatchingUp && (chart?.measured.last?.used ?? 0) > 0.005
         VStack(alignment: .leading, spacing: 6) {
             if !all.isEmpty || isElsewhere {
                 HStack {

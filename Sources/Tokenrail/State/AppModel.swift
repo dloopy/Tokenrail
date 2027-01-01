@@ -51,9 +51,10 @@ final class AppModel {
     var isSettingsOpen = false {
         didSet {
             guard !isSettingsOpen else { return }
+            settingsError = nil // seen
             applyDraft() // the last change may still be waiting
-            draft = settings
-            settingsError = nil
+            // One that fails only now waits, with its message, for the next opening.
+            if settingsError == nil { draft = settings }
         }
     }
     var settingsTab: SettingsTab = .general
@@ -84,6 +85,7 @@ final class AppModel {
     @ObservationIgnored private var billedTask: Task<Void, Never>?
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var applyTask: Task<Void, Never>?
+    @ObservationIgnored private var usedRates: [CurrencyCode: Double] = [:]
     /// Fresh numbers have landed: menu bar and alerts follow.
     @ObservationIgnored var onReadingsUpdated: (() -> Void)?
     @ObservationIgnored var onSettingsOpened: (() -> Void)?
@@ -382,17 +384,18 @@ final class AppModel {
 
     func openSettings(_ tab: SettingsTab? = nil) {
         // Opened again from the menu bar: keep what's being typed.
-        if !isSettingsOpen { draft = settings }
+        if !isSettingsOpen, settingsError == nil { draft = settings }
         if let tab { settingsTab = tab }
         isSettingsOpen = true
         onSettingsOpened?()
     }
 
-    /// Another currency comes with its own rate: the one saved for it, or a
-    /// typical one to start from.
+    /// Another currency comes with its own rate: the last one used for it, or
+    /// a typical one to start from. Looking at dollars doesn't lose your rate.
     func setDraftCurrency(_ code: CurrencyCode) {
-        draft.currency.code = code
-        draft.currency.perUSD = settings.currency.code == code ? settings.currency.perUSD : code.typicalPerUSD
+        guard code != draft.currency.code else { return }
+        usedRates[draft.currency.code] = draft.currency.perUSD
+        draft.currency = CurrencySettings(code: code, perUSD: usedRates[code] ?? code.typicalPerUSD)
     }
 
     func settingsClosed() { isSettingsOpen = false }
@@ -443,7 +446,8 @@ final class AppModel {
             return
         }
         settings = clean
-        if clean.showsRail, !clean.autoHide { setExpanded(true) }
+        // Only when that's what changed: you may have hidden it from the menu.
+        if clean.showsRail, !clean.autoHide, !old.showsRail || old.autoHide { setExpanded(true) }
         onSettingsApplied?(old, clean)
         reload()
     }

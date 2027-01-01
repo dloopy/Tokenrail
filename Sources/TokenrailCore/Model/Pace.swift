@@ -104,9 +104,11 @@ extension QuotaUsage {
 }
 
 extension Sequence where Element == QuotaUsage {
-    /// The limit most likely to stop you, among those with a known level.
+    /// The limit most likely to stop you, among those with a known level. One
+    /// that has just reset, and hasn't been read since, only if there's no other.
     public func mostUrgent(now: Date = Date()) -> QuotaUsage? {
-        filter(\.isKnown).max { $0.urgency(now: now) < $1.urgency(now: now) }
+        let known = filter(\.isKnown), running = known.filter { $0.resetsAt.map { $0 > now } ?? true }
+        return (running.isEmpty ? known : running).max { $0.urgency(now: now) < $1.urgency(now: now) }
     }
 }
 
