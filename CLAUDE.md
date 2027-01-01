@@ -7,7 +7,7 @@ and off by default. See README.md.
 
 ```bash
 swift build                                   # debug
-swift test                                    # swift-testing suites in Tests/TokenrailCoreTests
+swift test                                    # swift-testing suites: TokenrailCoreTests, TokenrailTests (AppModel)
 scripts/build-app.sh [--install]              # release .app (hardened runtime, ad-hoc signed)
 scripts/package.sh                            # build + zip + checksum; releases: docs/RELEASING.md
 .build/debug/Tokenrail --snapshot /tmp/snap   # offscreen PNGs of every UI state (use for visual checks)
@@ -47,6 +47,9 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 - Orca runs Claude Code headless, so the status line tap stays silent there. `OrcaReadings` covers it, from an
   undocumented file: anything unexpected must be ignored, not guessed.
 - Labels for numbers come from `AppModel.shown`, not `settings`, which may be ahead of them.
+- Settings apply while you type (`AppModel.applyDraft`), so anything in `onSettingsApplied` runs often: act only on
+  what changed between `old` and `new`.
+- An `ActivitySlice` is a whole quarter hour. Pass `now` to `ReadingBuilder.projects(of:in:now:)`, or the latest use is lost.
 - Codex `cached_input_tokens` ⊂ `input_tokens`. Anthropic analytics `amount` is in **cents**, OpenAI's in dollars.
 - Antigravity reports **quota fractions, not money or tokens**, and proto3 JSON drops zeros: a missing
   `remainingFraction` next to a `resetTime` means 0 left. Quota readings stay out of money totals.

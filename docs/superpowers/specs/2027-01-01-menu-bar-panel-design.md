@@ -96,6 +96,16 @@ focus. In a full-screen app, where the bar is hidden, it's a macOS notification 
 - By hand: open and close mid-movement, Escape, click outside, ⌃⌥T over a full-screen app, VoiceOver, Reduce Motion,
   and idle CPU no higher than 1.2.1.
 
+## Changed after the first version
+
+From an independent review and a second opinion on the design, all agreed by Dani:
+
+- The warning has a second line with who has room.
+- The ring, its number and the chart show the same limit. Click another limit to chart it, in place.
+- **Where it went** belongs to the chosen source and the chart's stretch of time, not to the period in Settings. Pointing
+  at the chart narrows it to half an hour, or a day on a weekly limit.
+- Settings has no Save button. Usage data, budgets and rates moved to an Advanced tab.
+
 ## Left to the builder
 
 Exact spacing, the wording of the line under each sentence, and file boundaries inside `UI/`.

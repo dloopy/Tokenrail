@@ -78,6 +78,15 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 - Sources only report the present, so `LimitTrail` remembers the readings of each limit's current window for the
   chart (at most 200 each, in `limit-trail.json`). `LimitChart` joins them from zero at the window's start and adds
   the same average-rate forecast the menu bar uses, so the two never disagree.
+- The number under a ring is `TrackerReading.numberedQuota`: the limit you clicked, or else the most urgent. The chart
+  shows that same limit (`chartedQuota`) or, if its window isn't known, nothing.
+- Projects for a stretch of time come from `UsageSample.activity`: spend per project in quarter hours, since the start
+  of the source's longest limit window, taken from the log index. `ReadingBuilder.projects(of:in:)` adds them up. A
+  window rarely starts on a quarter hour, so the slice it starts in counts as a whole.
+- An alert names who has room (`LimitAlerts.Alert.alternative`) by the same rule as the panel's sentence
+  (`Headline.withRoom`), and only with a percentage if that was read.
+- Settings edits `AppModel.draft`. Each change is applied and saved after a pause of 250 ms, and at once when the
+  window closes.
 - `DetailCard.lines(for:)` decides the card's rows (at most five, the tail folded into "N other models").
   `AppModel.layout(for:)` feeds that count to `RailLayout`, so the slab's outline, the card and the hit
   area all grow together. `RailShape` animates the card's height along with its position.
@@ -170,7 +179,7 @@ fillets never collide with its caps.
 
 ## Testing
 
-`swift test` covers pricing and prefix matching, naming, timestamp parsing, periods across time zones,
+`TokenrailTests` covers what `AppModel` does with each settings change. `TokenrailCoreTests` covers pricing and prefix matching, naming, timestamp parsing, periods across time zones,
 preference decoding and sanitising, file permissions, demo fidelity to the reference design, API fixture
 parsing (cents vs dollars, cached subsets), header and URL hygiene, Antigravity parsing, discovery rules
 and protocol fallback, per-model readings, and the indexer: dedupe, incremental

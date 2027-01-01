@@ -3,7 +3,7 @@
 **Will my AI plan last until it resets, and what is eating it?** Tokenrail answers that from your menu bar.
 
 Nothing else is on your screen until you ask, or until it matters. Click the ring in the menu bar and a panel
-drops from it with the answer in one sentence, then every limit, where this one is heading and where your spend went.
+drops from it with the answer in one sentence, then every limit, where it's heading and which projects used it.
 
 <p align="center">
   <img src="docs/images/panel-risk.png" width="360" alt="The panel: Claude Code runs out before its limit resets, with a chart of the limit and spend per project">
@@ -11,7 +11,11 @@ drops from it with the answer in one sentence, then every limit, where this one 
 </p>
 
 <p align="center">
-  <img src="docs/images/panel-note.png" width="360" alt="The warning: one line that drops from the menu bar for five seconds">
+  <img src="docs/images/panel-note.png" width="360" alt="The warning that drops from the menu bar for five seconds: what runs out, and who has room">
+</p>
+
+<p align="center">
+  <img src="docs/images/panel-inspect.png" width="360" alt="Pointing at a moment on the chart: its level then, and the projects of that half hour">
   <img src="docs/images/rail-card.png" width="360" alt="The optional rail on the screen edge">
 </p>
 
@@ -24,43 +28,44 @@ drops from it with the answer in one sentence, then every limit, where this one 
   still has room. **⌃⌥T** opens it from anywhere, Escape or a click elsewhere closes it.
 - **See where it's heading.** A chart runs from the start of the limit's window to its reset: what was read, now,
   and the rest at your average rate so far. Slide along it, or use the arrow keys, for the level at any time.
+  The ring, its number and the chart are always about the same limit; click another limit to chart that one instead.
   Nothing is projected in the first 10% of a window.
+- **Where it went.** The projects under the chart are the chosen tool's, in the chart's own stretch of time. Point at a
+  moment and they narrow to that half hour (or that day, on a weekly limit). Claude Code and Codex are counted per
+  project folder, including tools that run agents in the background.
 - **Honest about old readings.** Tools only report limits while they run. If you've used one well after its last
   reading (20 minutes or more), you see `44%+` (at least that much) or `—` (unknown), never an old number posing as today's.
   Once a limit's reset time passes you see `~0%` until someone reads it again, as you may have used it on another device.
-- **Warnings that stay quiet.** When a limit will run out before it resets, or is nearly gone, one line drops
-  from the menu bar for five seconds. It never takes focus, and comes at most twice per window: once when a limit is
-  heading to run out, once when it's nearly gone. In a full-screen app, or when you're away from the Mac, you get a
-  notification instead. Prefer notifications, or nothing? That's a setting.
-- **Where it went.** Claude Code and Codex spend per project folder, including tools that run agents in the
-  background.
+- **Warnings that stay quiet, and help.** When a limit will run out before it resets, or is nearly gone, a warning drops
+  from the menu bar for five seconds and says who could take over: "Codex has room · 30% used". It never takes focus,
+  and comes at most twice per window: once when a limit is heading to run out, once when it's nearly gone. In a
+  full-screen app, or when you're away from the Mac, you get a notification instead. Prefer notifications, or nothing?
+  That's a setting.
+- **Settings without a Save button.** What you change applies straight away. Budgets, rates and sample data are under
+  **Advanced**, where most people never need to look.
 - **One liquid shape.** The panel is a single outline with a neck in the menu bar. It swells out of it, and you can
   turn it around halfway.
 - **A rail, if you want one.** Turn on **Rail on the screen edge** in Settings and a black rail with a ring per
   model slides out when the pointer touches the right edge. Hover a ring for its card, click to pin it, drag to move
   the rail. It's off by default, and then no part of it runs.
-- **Three data modes.**
-  - **Demo:** deterministic sample data. With the defaults it reproduces the reference design exactly
-    (€0.58 / €2.44 / €2.60).
-  - **Manual:** your typical daily token mix multiplied by each model's rates.
-  - **Live feed:**
-    - **Claude Code logs** (`~/.claude/projects`) and **Codex logs** (`~/.codex/sessions`, plain or
-      zstd-compressed), indexed locally. Costs are API-equivalent at published list prices.
-    - **Codex plan limits** (5-hour and weekly), read from the same logs. When they're known, the Codex
-      ring shows the tightest one, since that's what actually stops you.
-    - **Claude plan limits** (Pro / Max): Claude Code only shares them with your status line, so
-      Tokenrail can add a small tap in front of it (Settings → Sources → **Claude plan limits →
-      Connect**, or `Tokenrail --claude-statusline install`). Your own status line keeps running unchanged,
-      and **Disconnect** restores your settings exactly.
-    - **Orca:** if you run your agents in Orca, Claude Code has no status line there. Orca keeps its own local
-      record of your Claude and Codex limits, and Tokenrail reads the latest numbers from it. Nothing to set up.
-    - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
-      Keychain. These figures are billed amounts.
-    - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The
-      Google ring then shows the share of your allowance used, and the card shows the time until it resets.
+- **Your real usage,** from whichever of these you use:
+  - **Claude Code logs** (`~/.claude/projects`) and **Codex logs** (`~/.codex/sessions`, plain or
+    zstd-compressed), indexed locally. Costs are API-equivalent at published list prices.
+  - **Codex plan limits** (5-hour and weekly), read from the same logs. When they're known, the Codex
+    ring shows the tightest one, since that's what actually stops you.
+  - **Claude plan limits** (Pro / Max): Claude Code only shares them with your status line, so
+    Tokenrail can add a small tap in front of it (Settings → Sources → **Claude plan limits →
+    Connect**, or `Tokenrail --claude-statusline install`). Your own status line keeps running unchanged,
+    and **Disconnect** restores your settings exactly.
+  - **Orca:** if you run your agents in Orca, Claude Code has no status line there. Orca keeps its own local
+    record of your Claude and Codex limits, and Tokenrail reads the latest numbers from it. Nothing to set up.
+  - **Anthropic Usage & Cost Analytics API** and **OpenAI Costs API**, using Admin keys stored in your
+    Keychain. These figures are billed amounts.
+  - **Antigravity** plan quotas, read from the Antigravity app or `agy` CLI running on this Mac. The
+    Google ring then shows the share of your allowance used, and the card shows the time until it resets.
 - **Spend with something to compare it to.** Without plan limits or a budget of your own, local-log rings compare
   against your **typical active day** over the last 30 days.
-- **Every model, not just one.** In Live mode the *Token costs* table in Settings, and the rail's cards, list the
+- **Every model, not just one.** The *Token costs* table in Settings, and the rail's cards, list the
   models behind each ring (Claude Fable, Opus, Sonnet… or each Gemini quota) with their spend.
 - **Fast.** The first index of ~32 GB of transcripts takes ~28 s on an M1 Pro (longer with more history or a
   busy Mac). After that, each refresh reads only the new bytes (~0.1 s), and reopening the app shows the last
@@ -82,6 +87,9 @@ drops from it with the answer in one sentence, then every limit, where this one 
 Requires an Apple Silicon Mac with macOS 14 or later.
 
 ### Download
+
+> The panel described here is version 1.3.0. Until that's under Releases, build it from source to try it: the
+> download there (1.2.1) has the menu bar ring and the rail.
 
 1. Get `Tokenrail-<version>.zip` from [Releases](https://github.com/dloopy/Tokenrail/releases), unzip it and
    drag **Tokenrail** to Applications.
@@ -124,7 +132,8 @@ Tokenrail may send notifications, which it uses for resets and when the menu bar
 | Glance at the menu bar | The limit most likely to stop you |
 | Click the menu bar ring, or press ⌃⌥T | The panel: can you keep going, and why |
 | Click a ring in the panel | That source's limits and spend |
-| Slide along the chart, or ← → | The level at that time |
+| Click another limit | Its chart, and the projects since it started |
+| Slide along the chart, or ← → | The level at that time, and the projects around it |
 | Escape, or click anywhere else | It closes |
 | Right-click the menu bar ring | Refresh Now, Settings, Quit |
 | With the rail on: touch the right screen edge | The rail slides out |
@@ -134,13 +143,16 @@ top right.
 
 ### Going live
 
-1. Settings → **Usage data → Live feed**.
+Tokenrail starts with sample data, so that you can look around first.
+
+1. In Settings, click **Use my real usage**.
 2. Under **Sources**, choose **Claude Code** / **Codex CLI** (local), **Antigravity** (local; keep the
    Antigravity app or `agy` running), or **Admin API** (paste an `sk-ant-admin…` or `sk-admin-…` key; it
    goes straight into the Keychain).
 3. Optional: rings compare against your typical day by default. To use a fixed amount instead, turn off
-   **Budget follows my typical day** under **Token costs → Edit rates and token mix** and set
-   **Budget / day**.
+   **Budget follows my typical day** under **Advanced** and set **Budget / day**.
+
+To go back to the sample data, or to type in your usual daily tokens yourself, use **Advanced → Usage data**.
 
 Local-log numbers are *API-equivalent*. If you're on a subscription plan, they show what the same work
 would cost at list price, not what you were billed. Antigravity reports a share of your plan's allowance,
