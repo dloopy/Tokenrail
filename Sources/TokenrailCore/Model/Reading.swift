@@ -36,6 +36,8 @@ public struct TrackerReading: Identifiable, Equatable, Sendable {
         case ready
         case loading(progress: Double?)
         case failed(String)
+
+        public var isLoading: Bool { if case .loading = self { true } else { false } }
     }
 
     public var id: String

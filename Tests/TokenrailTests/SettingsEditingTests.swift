@@ -18,7 +18,12 @@ struct SettingsEditingTests {
         return AppModel(store: SettingsStore(url: file), secrets: EphemeralSecretStore(), logStore: LogUsageStore(roots: [:], indexURL: nil), live: NoSource())
     }
 
-    private func settle() async throws { try await Task.sleep(for: .milliseconds(600)) }
+    /// Waits for a change to apply. However long that takes: other tests keep
+    /// the main thread busy.
+    private func wait(until isDone: () -> Bool) async throws {
+        let limit = Date().addingTimeInterval(20)
+        while !isDone(), Date() < limit { try await Task.sleep(for: .milliseconds(30)) }
+    }
 
     @Test func aChangeAppliesByItself() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -26,7 +31,7 @@ struct SettingsEditingTests {
         model.openSettings()
         model.draft.period = .last7Days
         #expect(model.settings.period != .last7Days) // not on every keystroke
-        try await settle()
+        try await wait { model.settings.period == .last7Days }
         #expect(model.settings.period == .last7Days && SettingsStore(url: file).load().period == .last7Days)
     }
 
@@ -46,7 +51,7 @@ struct SettingsEditingTests {
         let model = try model(start)
         model.openSettings()
         model.setDraftCurrency(.usd)
-        try await settle()
+        try await wait { model.settings.currency.code == .usd }
         #expect(model.settings.currency.code == .usd)
         model.setDraftCurrency(.eur)
         #expect(model.draft.currency.perUSD == 0.8765)
@@ -84,9 +89,9 @@ struct SettingsEditingTests {
         model.settingsClosed()
         #expect(model.settings.period == .last7Days && !model.isExpanded)
         model.draft.autoHide = true
-        try await settle()
+        try await wait { model.settings.autoHide }
         model.draft.autoHide = false
-        try await settle()
+        try await wait { model.isExpanded }
         #expect(model.isExpanded)
     }
 }

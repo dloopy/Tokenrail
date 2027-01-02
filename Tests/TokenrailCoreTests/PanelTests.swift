@@ -271,10 +271,9 @@ struct WarningTests {
     @Test func limitsKeepTheirPlace() {
         func model(_ name: String, _ used: Double) -> QuotaUsage { QuotaUsage(name: name, used: used, resetsAt: now.addingTimeInterval(hour)) }
         let models = reading("Antigravity", [model("A", 0), model("B", 0.2), model("C", 0), model("D", 0.1), model("E", 1)])
-        #expect(models.limits(showing: nil, atMost: 4) == [model("E", 1), model("B", 0.2), model("D", 0.1), model("A", 0)])
+        #expect(models.orderedLimits.map(\.name) == ["E", "B", "D", "A", "C"])
         // The shortest window first, however full.
-        #expect(reading("Claude", [weekly(0.9), session(0.1)]).limits(showing: nil, atMost: 4).map(\.name) == ["5-hour limit", "Weekly limit"])
-        #expect(reading("Claude", [weekly(0.9), session(0.1)]).limits(showing: "Weekly limit", atMost: 1).map(\.name) == ["Weekly limit"])
+        #expect(reading("Claude", [weekly(0.9), session(0.1)]).orderedLimits.map(\.name) == ["5-hour limit", "Weekly limit"])
     }
 
     @Test func modelNamesKeepTheirCapitals() {
@@ -397,22 +396,20 @@ struct LimitChartTests {
         #expect(chart.level(at: now.addingTimeInterval(hour)) == LimitChart.Level(used: nil, isUsedUp: false))
     }
 
-    /// The same limit as the number under the ring and in the menu bar.
-    @Test func chartsTheLimitTheNumberIsAbout() {
-        func charted(_ quotas: [QuotaUsage], _ choice: String? = nil) -> String? { reading("a", quotas).chartedQuota(preferring: choice, now: now)?.name }
-        #expect(charted([session(0.1), weekly(0.3)]) == "Weekly limit")
-        #expect(charted([session(0.8), weekly(0.3)]) == "5-hour limit")
-        #expect(charted([session(0.1), weekly(0.3)], "5-hour limit") == "5-hour limit")
-        #expect(charted([session(0, certainty: .unknown), weekly(0.5)], "5-hour limit") == "Weekly limit")
-        #expect(charted([session(0, resetsIn: nil, certainty: .assumed)]) == nil && charted([]) == nil)
-        // The number's own limit can't be charted: no chart of another in its place, until you ask.
-        #expect(charted([session(0.9, resetsIn: nil), weekly(0.3)]) == nil)
-        #expect(charted([session(0.9, resetsIn: nil), weekly(0.3)], "Weekly limit") == "Weekly limit")
-        // One that has just reset gives way, in the number too.
-        let passed = reading("a", [session(0.95, resetsIn: -0.01), weekly(0.3)])
-        #expect(passed.numberedQuota(now: now)?.name == "Weekly limit" && passed.chartedQuota(now: now)?.name == "Weekly limit")
-        #expect(session(0.1).windowLabel == "5-hour" && weekly(0.1).windowLabel == "weekly")
-        #expect(QuotaUsage(name: "Gemini 4 Hydrogen", used: 0, resetsAt: nil).windowLabel == nil)
+    /// The same limit as in the menu bar, until you pick one.
+    @Test func showsTheLimitTheMenuBarIsAbout() {
+        func shown(_ quotas: [QuotaUsage], _ choice: String? = nil) -> String? { reading("a", quotas).shownQuota(preferring: choice, now: now)?.name }
+        #expect(shown([session(0.1), weekly(0.3)]) == "Weekly limit")
+        #expect(shown([session(0.8), weekly(0.3)]) == "5-hour limit")
+        #expect(shown([session(0.1), weekly(0.3)], "5-hour limit") == "5-hour limit")
+        // What you pick is what you get, with or without a level.
+        #expect(shown([session(0, certainty: .unknown), weekly(0.5)], "5-hour limit") == "5-hour limit")
+        #expect(shown([weekly(0, certainty: .unknown), session(0, certainty: .unknown)]) == "5-hour limit")
+        #expect(shown([session(0.1)], "Gone") == "5-hour limit" && shown([]) == nil)
+        // One that has just reset gives way.
+        #expect(shown([session(0.95, resetsIn: -0.01), weekly(0.3)]) == "Weekly limit")
+        #expect(shown([QuotaUsage(name: "Gemini 4 Hydrogen", used: 0.4, resetsAt: nil)]) == nil)
+        #expect(!session(0.9, resetsIn: nil).isChartable(now: now) && weekly(0.3).isChartable(now: now))
     }
 
     @Test func aStretchOfTheChart() throws {
@@ -534,5 +531,83 @@ struct PanelPreferenceTests {
     @Test func aPinNeedsARail() throws {
         #expect(try load(#"{"showsRail":false,"pinnedTrackerID":"openai"}"#).sanitized().pinnedTrackerID == nil)
         #expect(try load(#"{"showsRail":true,"pinnedTrackerID":"openai"}"#).sanitized().pinnedTrackerID == "openai")
+    }
+}
+
+@Suite("Table of limits")
+struct LimitTableTests {
+    private func table(_ readings: TrackerReading..., clock: WallClock = madrid) -> LimitTable {
+        LimitTable(readings, currency: .eur, period: .today, now: now, clock: clock)
+    }
+    private func model(_ name: String, _ used: Double) -> QuotaUsage { QuotaUsage(name: name, used: used, resetsAt: now.addingTimeInterval(60 * hour)) }
+
+    @Test func aColumnPerWindow() throws {
+        let t = table(reading("Codex", [weekly(0.24)]), reading("Claude", [weekly(0.1), session(0.2)]))
+        #expect(t.columns == ["5-hour", "Weekly"])
+        #expect(t.rows[0].cells.map { $0?.value } == [nil, "24%"])
+        #expect(t.rows[1].cells.map { $0?.value } == ["20%", "10%"])
+        #expect(t.rows[1].cells.map { $0?.notes } == [["↻ 22:30"], ["↻ Sun"]])
+        #expect(t.rows[1].cells.allSatisfy { $0?.label == nil && $0?.isWarning == false })
+        #expect(table(reading("Codex", [weekly(0.24)]), reading("API", [])).columns == ["Weekly"])
+    }
+
+    @Test func saysWhenItRunsOutInsteadOfWhenItResets() throws {
+        let cell = try #require(table(reading("Claude", [session(0.8)])).rows[0].cells[0])
+        #expect(cell.isWarning && cell.notes == ["out 21:40"])
+        #expect(cell.spoken == "Claude, 5-hour limit: 80% used. Runs out in 50m, resets in 1h 40m")
+        let out = try #require(table(reading("Claude", [session(1)])).rows[0].cells[0])
+        #expect(out.isWarning && out.notes == ["↻ 22:30"] && out.value == "100%")
+    }
+
+    @Test func neverShowsALevelNobodyRead() throws {
+        let cells = table(reading("Claude", [session(0, resetsIn: nil, certainty: .assumed), weekly(0, certainty: .unknown)])).rows[0].cells
+        #expect(cells.map { $0?.value } == ["~0%", "—"] && cells.map { $0?.notes } == [["reset due"], ["not read"]])
+        #expect(cells.allSatisfy { $0?.fill == nil && $0?.isWarning == false })
+        #expect(cells[1]?.spoken.contains("level unknown") == true)
+        let least = try #require(table(reading("Claude", [session(0.5, seen: 1, certainty: .atLeast)])).rows[0].cells[0])
+        #expect(least.value == "50%+" && least.fill == 0.5)
+    }
+
+    @Test func aTwelveHourClockHasAShorterForm() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Madrid")!
+        let clock = WallClock(calendar: calendar, locale: Locale(identifier: "en_US"))
+        let notes = table(reading("Claude", [session(0.1), weekly(0.1)]), clock: clock).rows[0].cells.map { $0?.notes ?? [] }
+        #expect(notes[0].count == 2 && notes[0][0].hasSuffix("PM") && notes[0][1] == "↻ 10:30")
+        #expect(notes[1] == ["↻ Sun"])
+        #expect(clock.tight(ISOTimestamp.parse("2027-01-01T23:05:00Z")!, now: now) == "12:05")
+    }
+
+    /// Two long limits: the one that matters has the cell, the other is listed.
+    @Test func whatHasNoPlaceIsListedUnderneath() throws {
+        let spend = QuotaUsage(name: "Monthly spend limit", used: 0.9, resetsAt: now.addingTimeInterval(24 * 20 * hour), windowMinutes: 43_200)
+        let claude = reading("Claude", [session(0.1), weekly(0.2), spend]), codex = reading("Codex", [weekly(0.1)])
+        let t = table(claude, codex)
+        #expect(t.columns == ["5-hour", "Weekly"])
+        #expect(t.rows[0].cells[1]?.label == "Monthly spend" && t.rows[0].cells[1]?.value == "90%")
+        #expect(t.rest(of: claude, besides: claude.shownQuota(now: now)).map(\.name) == ["Weekly limit"])
+        #expect(t.rest(of: claude, besides: weekly(0.2)).isEmpty)
+        #expect(t.rest(of: codex, besides: weekly(0.1)).isEmpty)
+    }
+
+    @Test func sourcesWithoutWindowsGetOneWideCell() throws {
+        let google = reading("Antigravity", [model("Gemini 4 Neon", 0.1), model("Gemini 4 Hydrogen", 0.38)])
+        let t = table(google, reading("API", [], spent: 2, budget: 10), reading("Claude", [session(0.1)]))
+        #expect(t.rows.map(\.isWide) == [true, true, false])
+        let quota = try #require(t.rows[0].cells[0]), money = try #require(t.rows[1].cells[0])
+        #expect(quota.value == "38%" && quota.label == "Gemini 4 Hydrogen" && quota.notes == ["↻ Mon"])
+        #expect(money.value == "€2.00" && money.notes == ["20% of budget", "20%"] && money.fill == 0.2 && money.quota == nil)
+        // All of its quotas are listed: the table has only one.
+        #expect(t.rest(of: google, besides: google.shownQuota(now: now)).count == 2)
+        let failed = table(reading("Claude", [], state: .failed("No logs")), google).rows[0].cells[0]
+        #expect(failed?.value == "—" && failed?.fill == nil)
+    }
+
+    @Test func onlyWhenThereIsSomethingToCompare() {
+        #expect(!table().isNeeded && !table(reading("Claude", [session(0.1)])).isNeeded && !table(reading("API", [])).isNeeded)
+        #expect(table(reading("Claude", [session(0.1), weekly(0.1)])).isNeeded && table(reading("API", []), reading("API 2", [])).isNeeded)
+        // Without the table, the other limit still has to be somewhere.
+        let claude = reading("Claude", [session(0.1)])
+        #expect(table(claude).rest(of: claude, besides: nil).count == 1)
     }
 }

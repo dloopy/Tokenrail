@@ -432,7 +432,7 @@ private struct CostsTab: View {
                     .foregroundStyle(Theme.primaryText)
 
                     // Plan limits (used, time to reset), then each model's spend.
-                    ForEach(reading.limits(showing: nil, atMost: .max)) { quota in
+                    ForEach(reading.orderedLimits) { quota in
                         subRow(quota.name, used: quota.percentText, spent: "",
                                left: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "")
                     }

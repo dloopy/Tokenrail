@@ -26,9 +26,12 @@ drops from it with the answer in one sentence, then every limit, where it's head
   you've spent.
 - **An answer first.** "Claude Code runs out around 21:40." or "Nothing runs out before it resets.", and who
   still has room. **⌃⌥T** opens it from anywhere, Escape or a click elsewhere closes it.
+- **Every limit, by name.** A row per tool, a column for its 5-hour limit and one for its weekly limit: how full it is,
+  and when it resets (`↻ 21:40`) or, in orange, when it runs out if that comes first. A dashed bar means nobody has
+  read that limit since you last used it.
 - **See where it's heading.** A chart runs from the start of the limit's window to its reset: what was read, now,
   and the rest at your average rate so far. Slide along it, or use the arrow keys, for the level at any time.
-  The ring, its number and the chart are always about the same limit; click another limit to chart that one instead.
+  It opens on the limit the sentence is about; click any other in the table to chart that one instead.
   Nothing is projected in the first 10% of a window.
 - **Where it went.** The projects under the chart are the chosen tool's, in the chart's own stretch of time. Point at a
   moment and they narrow to that half hour (or that day, on a weekly limit). Claude Code and Codex are counted per
@@ -128,8 +131,8 @@ Tokenrail may send notifications, which it uses for resets and when the menu bar
 | --- | --- |
 | Glance at the menu bar | The limit most likely to stop you |
 | Click the menu bar ring, or press ⌃⌥T | The panel: can you keep going, and why |
-| Click a ring in the panel | That source's limits and spend |
-| Click another limit | Its chart, and the projects since it started |
+| Click a limit in the table | Its chart, and the projects since it started |
+| Click a tool's name | The limit of that tool most likely to stop you |
 | Slide along the chart, or ← → | The level at that time, and the projects around it |
 | Escape, or click anywhere else | It closes |
 | Right-click the menu bar ring | Refresh Now, Settings, Quit |

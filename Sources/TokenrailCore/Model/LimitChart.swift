@@ -141,36 +141,6 @@ extension LimitChart {
     }
 }
 
-extension TrackerReading {
-    /// The limit behind the number under the ring: the one you asked to chart,
-    /// or else the same as in the menu bar.
-    public func numberedQuota(preferring name: String? = nil, now: Date = Date()) -> QuotaUsage? {
-        quotas.first { $0.name == name && $0.isChartable(now: now) } ?? quotas.mostUrgent(now: now)
-    }
-
-    /// What the panel charts: that same limit, never another. `nil` if its
-    /// window isn't known.
-    public func chartedQuota(preferring name: String? = nil, now: Date = Date()) -> QuotaUsage? {
-        numberedQuota(preferring: name, now: now).flatMap { $0.isChartable(now: now) ? $0 : nil }
-    }
-
-    /// Every limit in a place of its own: the shortest window first. Quotas per
-    /// model have none, and there can be many, so the fullest of those first.
-    /// - Parameter charted: always among them.
-    public func limits(showing charted: String?, atMost count: Int) -> [QuotaUsage] {
-        let ordered = quotas.enumerated().sorted { a, b in
-            let x = a.element, y = b.element
-            if x.windowMinutes != y.windowMinutes { return x.windowMinutes ?? .max < y.windowMinutes ?? .max }
-            let isModel = x.windowMinutes == nil
-            let p = isModel && x.isKnown ? x.used : -1, q = isModel && y.isKnown ? y.used : -1
-            return p == q ? a.offset < b.offset : p > q
-        }.map(\.element)
-        let first = ordered.prefix(count)
-        guard let missing = ordered.dropFirst(count).first(where: { $0.name == charted }) else { return Array(first) }
-        return first.dropLast() + [missing]
-    }
-}
-
 extension QuotaUsage {
     public func isChartable(now: Date = Date()) -> Bool {
         guard isKnown, let resetsAt, let windowStart else { return false }

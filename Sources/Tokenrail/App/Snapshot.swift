@@ -196,6 +196,8 @@ enum SnapshotMode {
         }
         var claudeOut = claudeLimited
         claudeOut.quotas[0].used = 1
+        var claudeSpendLimit = claudeCalm
+        claudeSpendLimit.quotas.append(QuotaUsage(name: "Monthly spend limit", used: 0.9, resetsAt: now.addingTimeInterval(20 * 86_400), windowMinutes: 43_200))
         var claudeElsewhere = claudeCalm
         claudeElsewhere.activity = []
         claudeElsewhere.costUSD = 0
@@ -227,6 +229,9 @@ enum SnapshotMode {
                 $0.inspected = now.addingTimeInterval(-52 * 3_600)
             }),
             ("panel-elsewhere", panel(panelModel(claude: claudeElsewhere), now: now)),
+            ("panel-unread-picked", panel(panelModel(claude: claudeStale), now: now) { $0.charted = ["anthropic": "5-hour limit"]; $0.selectedID = "anthropic" }),
+            ("panel-spend-limit", panel(panelModel(claude: claudeSpendLimit), now: now) { $0.selectedID = "anthropic" }),
+            ("panel-12-hour", panel(panelModel(claude: claudeLimited), clock: WallClock(calendar: .current, locale: Locale(identifier: "en_US")), now: now)),
             ("panel-codex", panel(panelModel(claude: claudeLimited), now: now) { $0.selectedID = "openai" }),
             ("panel-no-limits", panel(panelModel(claude: claudeLimited), now: now) { $0.selectedID = "google" }),
         ]
@@ -261,7 +266,7 @@ enum SnapshotMode {
                 for _ in 0..<presses { press(.tab, in: window) }
             }
         }
-        for (name, presses) in [("panel-arrow-keys", 0), ("panel-keyboard", 1)] {
+        for (name, presses) in [("panel-arrow-keys", 0), ("panel-keyboard", 1), ("panel-keyboard-cell", 4)] {
             let view = panel(panelModel(claude: claudeLimited), now: now)
             renderWindow(view, size: CGSize(width: 460, height: 700), to: outputDirectory.appending(path: "\(name).png")) { window in
                 if presses == 0 { for _ in 0..<12 { press(.leftArrow, in: window) } }
@@ -291,7 +296,7 @@ enum SnapshotMode {
 
     /// The panel under a stretch of menu bar, as it sits on the screen.
     @MainActor
-    private static func panel(_ model: AppModel, note: DropState.Note? = nil, hasNeck: Bool = true, isLight: Bool = false, now: Date, _ change: (DropState) -> Void = { _ in }) -> some View {
+    private static func panel(_ model: AppModel, note: DropState.Note? = nil, hasNeck: Bool = true, isLight: Bool = false, clock: WallClock = .current, now: Date, _ change: (DropState) -> Void = { _ in }) -> some View {
         let state = DropState()
         change(state)
         let width: CGFloat = 460
@@ -304,7 +309,7 @@ enum SnapshotMode {
         let itemWidth = 40 + (state.itemText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
         state.neck = hasNeck ? (width - itemWidth) / 2...(width + itemWidth) / 2 : nil
         let size = note.map(DropController.size)
-        let height = size?.height ?? NSHostingView(rootView: DropContent(model: model, state: state).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        let height = size?.height ?? NSHostingView(rootView: DropContent(model: model, state: state, clock: clock).fixedSize(horizontal: false, vertical: true)).fittingSize.height
         state.bodyHeight = height
         state.settledHeight = height
         state.inset = size?.inset ?? 0
@@ -316,7 +321,7 @@ enum SnapshotMode {
                 startPoint: .top, endPoint: .bottom
             )
             Rectangle().fill(isLight ? .white.opacity(0.5) : .black.opacity(0.25)).frame(height: state.barHeight)
-            DropView(model: model, state: state)
+            DropView(model: model, state: state, clock: clock)
         }
         .frame(width: width, height: state.top + height + 50)
         .transaction { $0.disablesAnimations = true }

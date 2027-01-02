@@ -56,6 +56,8 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 - Codex `cached_input_tokens` ⊂ `input_tokens`. Anthropic analytics `amount` is in **cents**, OpenAI's in dollars.
 - Antigravity reports **quota fractions, not money or tokens**, and proto3 JSON drops zeros: a missing
   `remainingFraction` next to a `resetTime` means 0 left. Quota readings stay out of money totals.
+- A cell of the panel's table has about 94 pt for its text: try "44%+", "100%", "out 21:40" and a 12-hour clock
+  (`panel-12-hour`, `panel-minimum`, `panel-out` in the snapshots) after any change there.
 - The card's height comes from `DetailCard.height(for:shown:)` (rows + context line); `RailLayout.cardHeight` follows it.
 - Codex writes `*.jsonl.zst` now (decoded via vendored `CZstd`). Its `rate_limits` ride on token_count
   refreshes that repeat totals: parse limits before the dedupe check.

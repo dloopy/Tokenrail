@@ -25,7 +25,7 @@ Sources/
     │                         EdgePanel + EdgeController (the optional rail),
     │                         Platform (Keychain, login item, hotkey, haptics), Notifier, Snapshot, Diagnostics
     ├── State/AppModel.swift  @Observable, @MainActor single source of truth
-    └── UI/                   DropView, DropShape, LimitRings, LimitChartView, SettingsSheet, Controls;
+    └── UI/                   DropView, DropShape, LimitTableView, LimitChartView, SettingsSheet, Controls;
                               the rail: SidebarView, RailLayout, RailShape, UsageRing, DetailCard
 ```
 
@@ -78,8 +78,11 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 - Sources only report the present, so `LimitTrail` remembers the readings of each limit's current window for the
   chart (at most 200 each, in `limit-trail.json`). `LimitChart` joins them from zero at the window's start and adds
   the same average-rate forecast the menu bar uses, so the two never disagree.
-- The number under a ring is `TrackerReading.numberedQuota`: the limit you clicked, or else the most urgent. The chart
-  shows that same limit (`chartedQuota`) or, if its window isn't known, nothing.
+- `LimitTable` decides what the panel's table says: a column for windows up to a day and one for longer ones, each with
+  the most urgent limit of its kind. Limits without a place there (`rest(of:besides:)`) are listed under the chart.
+  `LimitTableView` only draws it.
+- The limit shown in full is `TrackerReading.shownQuota`: the one you clicked, or else the most urgent. If it can't be
+  charted, the panel says why instead.
 - Projects for a stretch of time come from `UsageSample.activity`: spend per project in quarter hours, since the start
   of the source's longest limit window, taken from the log index. `ReadingBuilder.projects(of:in:)` adds them up. A
   window rarely starts on a quarter hour, so the slice it starts in counts as a whole.

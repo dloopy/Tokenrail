@@ -104,6 +104,10 @@ From an independent review and a second opinion on the design, all agreed by Dan
 - The ring, its number and the chart show the same limit. Click another limit to chart it, in place.
 - **Where it went** belongs to the chosen source and the chart's stretch of time, not to the period in Settings. Pointing
   at the chart narrows it to half an hour, or a day on a weekly limit.
+- **A table instead of the rings** (1.4.0). Two rings in one another never said which was which. Now there's a row per
+  source and a column per window, with the level, a bar, and when it resets or runs out. Picking a cell charts it, in
+  one fixed place under the table. Also tried: a single ring per source, which hides a limit, and a card per source with
+  two named bars, where the bars don't line up between sources. The panel is 360 pt wide to make room.
 - Settings has no Save button. Usage data, budgets and rates moved to an Advanced tab.
 
 ## Left to the builder

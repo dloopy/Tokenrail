@@ -39,6 +39,14 @@ public struct WallClock: Sendable {
         }
     }
 
+    /// The same where even that is too much: "9:40" instead of "9:40 PM". Times
+    /// are never more than half a day away.
+    public func tight(_ date: Date, now: Date = Date()) -> String {
+        guard distance(date, now) == .soon, locale.hourCycle != .zeroToTwentyThree else { return short(date, now: now) }
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%d:%02d", ((parts.hour ?? 0) + 11) % 12 + 1, parts.minute ?? 0)
+    }
+
     /// After a verb: resets "at 21:40", "Sunday at 07:00", "on 10 Jan".
     public func moment(_ date: Date, now: Date = Date()) -> String {
         switch distance(date, now) {
