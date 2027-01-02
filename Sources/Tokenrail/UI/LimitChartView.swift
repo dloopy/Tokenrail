@@ -9,6 +9,8 @@ struct LimitChartView: View {
     let accent: Accent
     let isMinimum: Bool
     let clock: WallClock
+    /// So that the arrow keys work without reaching for it first.
+    let takesKeyboard: Bool
     /// The moment pointed at. `nil` is the present, which moves on.
     @Binding var asked: Date?
     @FocusState private var isFocused: Bool
@@ -43,7 +45,9 @@ struct LimitChartView: View {
         }
         .frame(height: Self.height)
         .focusable()
+        .focusRing(radius: 8, gap: 5)
         .focused($isFocused)
+        .onAppear { if takesKeyboard { isFocused = true } }
         .onKeyPress(.leftArrow) { step(-1) }
         .onKeyPress(.rightArrow) { step(1) }
         .onChange(of: isFocused) { if !isFocused { asked = nil } }

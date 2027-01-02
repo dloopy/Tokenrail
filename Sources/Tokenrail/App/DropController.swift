@@ -87,6 +87,8 @@ final class DropController {
         if model.settings.dataMode == .live { model.refresh() }
         state.selectedID = nil
         state.charted = [:]
+        state.chartTakesKeyboard = true
+        KeyboardFocus.shared.windowOpened()
         panel.takesKeyboard = true
         state.contentHeight = measure()
         let height = state.visibleHeight

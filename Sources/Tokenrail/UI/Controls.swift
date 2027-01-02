@@ -38,6 +38,7 @@ struct PillPicker<Value: Hashable>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressScaleStyle(scale: 0.96))
+                .focusRing(radius: 11, gap: 0)
                 .onHover { hovered = $0 ? option : (hovered == option ? nil : hovered) }
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
             }
@@ -76,6 +77,7 @@ struct PillToggleStyle: ToggleStyle {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusRing(radius: showsLabel ? 6 : 10.5, gap: showsLabel ? 5 : 3)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
     }
 }
@@ -118,6 +120,7 @@ struct Disclosure<Content: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focusRing(radius: 8, gap: 0)
             .accessibilityAddTraits(.isHeader)
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
 
@@ -127,6 +130,19 @@ struct Disclosure<Content: View>: View {
                     .transition(.opacity.combined(with: .offset(y: -6)))
             }
         }
+    }
+}
+
+/// Behind a text field. Says which one you're typing in.
+struct FieldBackground: View {
+    let radius: CGFloat
+    let fill: Double
+    let isFocused: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.white.opacity(isFocused ? fill + 0.03 : fill))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(isFocused ? 0.35 : 0), lineWidth: 1))
+            .animation(Theme.fade, value: isFocused)
     }
 }
 
@@ -173,7 +189,11 @@ struct NumberField: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.06)))
+            .background(FieldBackground(radius: 9, fill: 0.06, isFocused: isFocused))
+            // Around the text too, not just on it.
+            .contentShape(Rectangle())
+            .onTapGesture { isFocused = true }
+            .scrolledTo(when: isFocused)
         }
     }
 }

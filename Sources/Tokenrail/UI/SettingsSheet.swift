@@ -6,35 +6,48 @@ import TokenrailCore
 struct SettingsSheet: View {
     @Bindable var model: AppModel
     @Namespace private var tabs
+    @State private var hoveredTab: SettingsTab?
+    @FocusState private var focusedTab: SettingsTab?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// What scrolls by fades out over this much at either end.
+    private static let fade: (top: CGFloat, bottom: CGFloat) = (14, 28)
 
     var body: some View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 24)
                 .padding(.top, 44) // below the window's close button
-                .padding(.bottom, 4)
+                .padding(.bottom, 8)
 
-            SnapshotSafeScroll {
-                Group {
-                    switch model.settingsTab {
-                    case .general: GeneralTab(model: model)
-                    case .costs: CostsTab(model: model)
-                    case .advanced: AdvancedTab(model: model)
+            ScrollViewReader { reader in
+                ScrollView {
+                    Group {
+                        switch model.settingsTab {
+                        case .general: GeneralTab(model: model)
+                        case .costs: CostsTab(model: model)
+                        case .advanced: AdvancedTab(model: model)
+                        }
                     }
+                    .padding(.horizontal, 24)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 14) // clear of the fade below
-                .padding(.bottom, 20)
-                .id(model.settingsTab)
-                .transition(.opacity.combined(with: .offset(y: 6)))
+                .scrollIndicators(.never)
+                // Clear of the fades, at rest and when Tab leads somewhere.
+                .safeAreaPadding(.top, Self.fade.top)
+                .safeAreaPadding(.bottom, Self.fade.bottom + 4)
+                .environment(\.scrollToFocus) { control in
+                    withAnimation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion)) { reader.scrollTo(control) }
+                }
             }
-            .mask(
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0), .init(color: .black, location: 0.03),
-                    .init(color: .black, location: 0.95), .init(color: .clear, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-            )
+            // The scroll view too, or a tab would open where the last one was left.
+            .id(model.settingsTab)
+            .transition(.opacity.combined(with: .offset(y: 6)))
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fade.top)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade.bottom)
+                }
+            }
 
             if let error = model.settingsError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -45,6 +58,7 @@ struct SettingsSheet: View {
         }
         .background(LinearGradient(colors: [Theme.surfaceRaised, Theme.surface], startPoint: .top, endPoint: .bottom))
         .environment(\.colorScheme, .dark)
+        .focusEffectDisabled() // see KeyboardFocus
     }
 
     private var header: some View {
@@ -53,11 +67,12 @@ struct SettingsSheet: View {
                 let selected = model.settingsTab == tab
                 Button {
                     withAnimation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion)) { model.settingsTab = tab }
+                    focusedTab = tab // Tab goes on from here
                 } label: {
                     VStack(spacing: 5) {
                         Text(tab.rawValue)
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(selected ? Theme.primaryText : Theme.tertiaryText)
+                            .foregroundStyle(selected ? Theme.primaryText : hoveredTab == tab ? Theme.secondaryText : Theme.tertiaryText)
                         ZStack {
                             if selected {
                                 Capsule().fill(Color.white).frame(width: 14, height: 3)
@@ -69,10 +84,14 @@ struct SettingsSheet: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focusRing(radius: 6, gap: 5)
+                .focused($focusedTab, equals: tab)
+                .onHover { hoveredTab = $0 ? tab : hoveredTab == tab ? nil : hoveredTab }
                 .accessibilityAddTraits(selected ? [.isSelected, .isHeader] : [.isHeader])
             }
             Spacer()
         }
+        .animation(Theme.fade, value: hoveredTab)
     }
 }
 
@@ -204,12 +223,8 @@ private struct RealUsageCard: View {
                 SettingsNote("Real usage is read from Claude Code, Codex and Antigravity on this Mac, and stays on it.")
             }
             Button("Use my real usage") { model.draft.dataMode = .live }
-                .buttonStyle(PressScaleStyle(scale: 0.96))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(Capsule().fill(.white))
+                .buttonStyle(CapsuleButtonStyle(height: 32))
+                .focusRing(radius: 16)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -238,12 +253,8 @@ private struct ClaudeLimitsRow: View {
             Button(model.claudeTapInstalled ? "Disconnect" : "Connect") {
                 model.setClaudeTap(!model.claudeTapInstalled)
             }
-            .buttonStyle(PressScaleStyle())
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(model.claudeTapInstalled ? Theme.secondaryText : .black)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(Capsule().fill(model.claudeTapInstalled ? Color.white.opacity(0.08) : Color.white))
+            .buttonStyle(CapsuleButtonStyle(isProminent: !model.claudeTapInstalled))
+            .focusRing(radius: 14)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -254,9 +265,9 @@ private struct ClaudeLimitsRow: View {
     private var detail: String {
         if let error = model.claudeTapError { return error }
         guard model.claudeTapInstalled else {
-            return "Reads your 5-hour and weekly limits from Claude Code's status line. Your status line keeps working."
+            return "Reads your 5-hour and weekly limits from Claude Code’s status line. Your status line keeps working."
         }
-        guard let seen = model.claudeLimitsSeenAt else { return "Connected. Limits appear after Claude's next reply in a terminal." }
+        guard let seen = model.claudeLimitsSeenAt else { return "Connected. Limits appear after Claude’s next reply in a terminal." }
         return "Connected · limits read \(Format.age(of: seen))"
     }
 }
@@ -284,6 +295,7 @@ private struct LiveSourcesSection: View {
                             .pickerStyle(.menu)
                             .labelsHidden()
                             .fixedSize()
+                            .focusRing(radius: 6, gap: 2)
                         } else {
                             Text("Manual").font(.system(size: 12)).foregroundStyle(Theme.tertiaryText)
                         }
@@ -336,6 +348,7 @@ private struct KeyRow: View {
     let key: SecretKey
     @State private var entry = ""
     @State private var error: String?
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -350,15 +363,18 @@ private struct KeyRow: View {
                     Spacer()
                     Button("Remove") { error = model.removeKey(key) }
                         .buttonStyle(.plain)
+                        .focusRing(radius: 5)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.warning)
                 } else {
                     SecureField("\(key.expectedPrefix)…", text: $entry)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, design: .monospaced))
+                        .focused($isFocused)
                         .onSubmit(store)
                     Button("Add", action: store)
                         .buttonStyle(.plain)
+                        .focusRing(radius: 5)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(entry.isEmpty ? Theme.tertiaryText : Theme.primaryText)
                         .disabled(entry.isEmpty)
@@ -366,7 +382,7 @@ private struct KeyRow: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
+            .background(FieldBackground(radius: 12, fill: 0.045, isFocused: isFocused))
 
             if let error {
                 Text(error).font(.system(size: 11)).foregroundStyle(Theme.warning)
@@ -390,6 +406,8 @@ private struct CostsTab: View {
         let code = model.shown.currency.code
         let readings = model.readings
         let totals = ReadingBuilder.totals(readings)
+        // A plan limit isn't a budget: there's a reset, and nothing left in money.
+        let hasLimits = readings.contains(where: \.isQuota)
 
         VStack(alignment: .leading, spacing: 14) {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 11) {
@@ -397,7 +415,7 @@ private struct CostsTab: View {
                     header("Model")
                     header("Used").gridColumnAlignment(.trailing)
                     header("Spent").gridColumnAlignment(.trailing)
-                    header("Left").gridColumnAlignment(.trailing)
+                    header(hasLimits ? "Resets" : "Left").gridColumnAlignment(.trailing)
                 }
                 ForEach(readings) { reading in
                     GridRow {
@@ -407,19 +425,14 @@ private struct CostsTab: View {
                             Text(reading.title).lineLimit(1)
                         }
                         cell(used(reading))
-                        if reading.hasCost, reading.state == .ready {
-                            cell(Format.money(reading.spent, currency: code))
-                            cell(Format.money(reading.left, currency: code))
-                        } else {
-                            cell("—").foregroundStyle(Theme.tertiaryText)
-                            cell(reading.bindingQuota?.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "—")
-                        }
+                        cell(reading.hasCost && reading.state == .ready ? Format.money(reading.spent, currency: code) : "—")
+                        cell(left(reading, hasLimits: hasLimits, currency: code))
                     }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.primaryText)
 
                     // Plan limits (used, time to reset), then each model's spend.
-                    ForEach(reading.quotas) { quota in
+                    ForEach(reading.limits(showing: nil, atMost: .max)) { quota in
                         subRow(quota.name, used: quota.percentText, spent: "",
                                left: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "")
                     }
@@ -430,9 +443,9 @@ private struct CostsTab: View {
                 Divider().overlay(Theme.hairline).gridCellColumns(4)
                 GridRow {
                     Text("Total").font(.system(size: 14, weight: .semibold))
-                    cell(Format.percent(totals.fraction))
+                    cell(hasLimits ? "" : Format.percent(totals.fraction))
                     cell(Format.money(totals.spent, currency: code))
-                    cell(Format.money(totals.left, currency: code))
+                    cell(hasLimits ? "" : Format.money(totals.left, currency: code))
                 }
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
@@ -444,6 +457,7 @@ private struct CostsTab: View {
                     SectionLabel(text: "Where it went · \(model.shown.period.title)")
                     ForEach(projects) { ProjectRow(project: $0, currency: code, size: 12.5) }
                 }
+                .padding(.top, 8)
                 .foregroundStyle(Theme.primaryText)
             }
 
@@ -461,11 +475,17 @@ private struct CostsTab: View {
         return reading.isQuota ? reading.bindingQuota?.percentText ?? "—" : Format.percent(reading.fraction)
     }
 
+    /// The limits' own rows say when they reset.
+    private func left(_ reading: TrackerReading, hasLimits: Bool, currency: CurrencyCode) -> String {
+        guard reading.state == .ready, !reading.isQuota else { return "" }
+        return Format.money(reading.left, currency: currency) + (hasLimits ? " left" : "")
+    }
+
     private var note: String {
         switch model.shown.dataMode {
         case .demo: "Demo estimates use \(Format.multiplier(model.shown.demoRateMultiplier)) example rates by default."
-        case .manual: "Manual estimates: your daily token mix × each model's rates."
-        case .live: "Used is what each ring shows: the tightest plan limit when the tool reports one (Claude Code, Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it's what the work would have cost, not what you paid."
+        case .manual: "Manual estimates: your daily token mix × each model’s rates."
+        case .live: "Used is what each ring shows: the tightest plan limit when the tool reports one (Claude Code, Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it’s what the work would have cost, not what you paid."
         }
     }
 
@@ -562,11 +582,17 @@ private struct RateEditor: View {
             ForEach($model.draft.trackers) { $tracker in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        ProviderGlyph(provider: tracker.provider).frame(width: 13, height: 13)
-                        TextField("Name", text: $tracker.name)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Theme.primaryText)
+                        ProviderGlyph(provider: tracker.provider, tint: tracker.accent.tip).frame(width: 14, height: 14)
+                        Group {
+                            // Real usage goes by its source's name, as everywhere else.
+                            if model.draft.dataMode == .live, let source = tracker.connector.sourceName {
+                                Text(source).frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                TextField("Name", text: $tracker.name).textFieldStyle(.plain)
+                            }
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.primaryText)
                         if model.draft.dataMode != .live {
                             Toggle("Show", isOn: $tracker.isVisible)
                                 .toggleStyle(PillToggleStyle(showsLabel: false))
@@ -595,7 +621,6 @@ private struct RateEditor: View {
                         GridRow {
                             let auto = model.draft.dataMode == .live && tracker.connector.readsLogs && tracker.autoBudget
                             NumberField(title: auto ? "Fallback / day" : "Budget / day", value: $tracker.dailyBudget, suffix: symbol)
-                                .opacity(auto ? 0.5 : 1)
                             NumberField(title: "Input / 1M", value: $tracker.rates.input, suffix: "$", fractionDigits: 3)
                             NumberField(title: "Output / 1M", value: $tracker.rates.output, suffix: "$", fractionDigits: 3)
                         }
@@ -629,19 +654,6 @@ private struct RateEditor: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.tertiaryText)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-/// `ImageRenderer` can't draw scroll views, so snapshots lay content out flat.
-private struct SnapshotSafeScroll<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        if SnapshotMode.isActive {
-            VStack(spacing: 0) { content(); Spacer(minLength: 0) }
-        } else {
-            ScrollView { content() }.scrollIndicators(.never)
         }
     }
 }

@@ -7,7 +7,7 @@ and off by default. See README.md.
 
 ```bash
 swift build                                   # debug
-swift test                                    # swift-testing suites: TokenrailCoreTests, TokenrailTests (AppModel)
+swift test                                    # swift-testing suites: TokenrailCoreTests, TokenrailTests (AppModel, keyboard)
 scripts/build-app.sh [--install]              # release .app (hardened runtime, ad-hoc signed)
 scripts/package.sh                            # build + zip + checksum; releases: docs/RELEASING.md
 .build/debug/Tokenrail --snapshot /tmp/snap   # offscreen PNGs of every UI state (use for visual checks)
@@ -38,7 +38,10 @@ Tokenrail --claude-statusline install|uninstall|status   # Claude plan-limit tap
 - `.animation(_, value:)` would also take over the outline's spring. `DropView` fades with `.animation(_:body:)`.
 - To try a build without touching the real data, set `CFFIXED_USER_HOME` and turn `launchAtLogin` off in its settings.
 - Lowercase a limit's name only through `QuotaUsage.phrase`: some are model names.
-- `ImageRenderer` can't draw `ScrollView` content. Snapshot mode swaps in `SnapshotSafeScroll`.
+- `ImageRenderer` can't draw scroll views, text fields, menus or keyboard focus. Snapshots of Settings use a real window out
+  of sight (`SnapshotMode.window`), which thinks it has the keyboard. Look at those pictures after changing a control.
+- With "Keyboard navigation" on in macOS, a window's first control has the focus from the start, and clicks don't take it.
+  The system's ring is off everywhere: put `.focusRing(radius:)` on every new control (on it, not in its button style).
 - `screencapture` from the terminal returns black without Screen Recording permission. Use `--snapshot`.
 - Ad-hoc re-signing changes the code signature, so macOS re-prompts for Keychain access after each rebuild.
 - Claude Code logs repeat usage per streamed block: always dedupe by `message.id|requestId`.

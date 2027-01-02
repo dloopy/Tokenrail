@@ -21,6 +21,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func show() {
         let window = window ?? make()
         self.window = window
+        if !window.isVisible { KeyboardFocus.shared.windowOpened() }
         // An agent app has to ask for the keyboard.
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)

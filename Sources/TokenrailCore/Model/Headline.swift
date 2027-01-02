@@ -179,6 +179,7 @@ public struct Headline: Equatable, Sendable {
     private static func money(_ readings: [TrackerReading], currency: CurrencyCode, period: UsagePeriod) -> Headline {
         let priced = readings.filter { $0.state == .ready && $0.hasCost }
         guard !priced.isEmpty else {
+            if readings.isEmpty { return Headline("Nothing to show yet.", "Turn on a source in Settings.") }
             if readings.contains(where: { if case .loading = $0.state { true } else { false } }) { return Headline("Reading your usage…") }
             let reasons = readings.compactMap { reading in
                 if case .failed(let why) = reading.state { "\(reading.title): \(why)" } else { nil }

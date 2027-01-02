@@ -85,8 +85,9 @@ struct RailLayout: Equatable {
         return CGRect(x: edgeX - Self.railWidth, y: top, width: Self.railWidth, height: Self.cellHeight)
     }
 
-    /// How far the slab may stretch below the rail: up to the gear.
-    private static let bottomStretch: CGFloat = 19
+    /// How far the slab may stretch below the rail and still leave a gap above
+    /// the gear.
+    private static let bottomStretch: CGFloat = 6
 
     /// Vertical centre of the detail card for ring `index`. A card taller
     /// than the reference grows away from the nearer end of the rail (down

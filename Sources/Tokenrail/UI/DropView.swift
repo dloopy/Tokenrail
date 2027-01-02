@@ -26,6 +26,8 @@ final class DropState {
     var charted: [String: String] = [:] { willSet { inspected = nil } }
     /// The moment pointed at on the chart. The projects below follow it.
     var inspected: Date?
+    /// The next chart to come up gets the arrow keys.
+    var chartTakesKeyboard = true
     /// In the panel's own coordinates.
     var bodyX: CGFloat = 0
     var neck: ClosedRange<CGFloat>?
@@ -115,6 +117,7 @@ struct DropView: View {
             $0.opacity(state.mode == .closed ? 0 : 1)
         }
         .environment(\.colorScheme, .dark)
+        .focusEffectDisabled() // see KeyboardFocus
     }
 
     private var openContent: some View {
@@ -215,13 +218,15 @@ struct DropContent: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if readings.count > 1 {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     ForEach(readings) { reading in
-                        SourceButton(reading: reading, quota: reading.numberedQuota(preferring: state.charted[reading.id], now: now), currency: shown.currency.code, isSelected: reading.id == selected?.id, ring: readings.count > 3 ? 46 : 62) {
+                        SourceButton(reading: reading, quota: reading.numberedQuota(preferring: state.charted[reading.id], now: now), currency: shown.currency.code, isSelected: reading.id == selected?.id, isCrowded: readings.count > 3) {
+                            state.chartTakesKeyboard = false
                             state.selectedID = reading.id
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true) // all as tall as the tallest
                 .padding(.horizontal, -8)
                 .padding(.top, 16)
             }
@@ -240,7 +245,7 @@ struct DropContent: View {
 
             PanelDivider()
             HStack {
-                Button("Settings…", action: onSettings).buttonStyle(QuietButtonStyle())
+                Button("Settings…", action: onSettings).buttonStyle(QuietButtonStyle()).focusRing(radius: 5, gap: 4)
                 Spacer()
                 if model.settings.hotKeyEnabled, !model.isHotKeyTaken {
                     Text("⌃⌥T opens this from anywhere").foregroundStyle(Theme.tertiaryText)
@@ -276,33 +281,38 @@ private struct SourceButton: View {
     let quota: QuotaUsage?
     let currency: CurrencyCode
     let isSelected: Bool
-    let ring: CGFloat
+    /// Four or five of them: smaller rings and names.
+    let isCrowded: Bool
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 7) {
-                LimitRings(reading: reading, size: ring, emphasised: quota?.name)
+                LimitRings(reading: reading, size: isCrowded ? 46 : 62, emphasised: quota?.name)
                 VStack(spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(number).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.primaryText)
                             .contentTransition(.numericText())
                         // Which of its two rings that is. No room with four.
-                        if reading.hasLevel, ring > 50, reading.quotas.count > 1, let label = quota?.windowLabel {
+                        if reading.hasLevel, !isCrowded, reading.quotas.count > 1, let label = quota?.windowLabel {
                             Text(label).font(.system(size: 11.5)).foregroundStyle(Theme.secondaryText)
                         }
                     }
-                    Text(reading.title).font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(height: 18) // also when a long number had to shrink
+                    // One size for all of them: a name that doesn't fit wraps or is cut.
+                    Text(reading.title).font(.system(size: isCrowded ? 10.5 : 11)).foregroundStyle(Theme.secondaryText)
+                        .lineLimit(2).multilineTextAlignment(.center)
                 }
-                .lineLimit(1).minimumScaleFactor(0.75)
             }
-            .padding(.vertical, 9).padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9).padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(isSelected ? 0.085 : isHovered ? 0.045 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle(scale: 0.96))
+        .focusRing(radius: 14, gap: 0)
         .onHover { isHovered = $0 }
         .help(reading.title)
         .accessibilityLabel(reading.spokenSummary(currency: currency))
@@ -337,7 +347,7 @@ private struct SourceDetail: View {
                 ForEach(limits) { quota in
                     LimitRow(
                         quota: quota, chart: quota.name == charted?.name ? chart : nil, accent: reading.accent, now: now, clock: clock,
-                        inspected: $state.inspected,
+                        inspected: $state.inspected, takesKeyboard: state.chartTakesKeyboard,
                         // Nothing to choose from with a single chart.
                         onChart: quota.isChartable(now: now) && quota.name != charted?.name ? { show(quota) } : nil
                     )
@@ -356,6 +366,7 @@ private struct SourceDetail: View {
 
     private func show(_ quota: QuotaUsage) {
         Haptics.tick()
+        state.chartTakesKeyboard = true // the button that had it goes
         withAnimation(Theme.animation(Theme.drop, reduceMotion: reduceMotion)) { state.charted[reading.id] = quota.name }
     }
 
@@ -377,6 +388,7 @@ private struct LimitRow: View {
     let now: Date
     let clock: WallClock
     @Binding var inspected: Date?
+    let takesKeyboard: Bool
     let onChart: (() -> Void)?
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -386,7 +398,7 @@ private struct LimitRow: View {
             PanelRow(name: quota.name, value: quota.percentText, note: status)
             ZStack(alignment: .top) {
                 if let chart {
-                    LimitChartView(chart: chart, name: quota.name, accent: accent, isMinimum: quota.certainty == .atLeast, clock: clock, asked: $inspected)
+                    LimitChartView(chart: chart, name: quota.name, accent: accent, isMinimum: quota.certainty == .atLeast, clock: clock, takesKeyboard: takesKeyboard, asked: $inspected)
                         .transition(.opacity)
                 } else {
                     bar.transition(.opacity)
@@ -401,6 +413,7 @@ private struct LimitRow: View {
             if let onChart {
                 Button(action: onChart) { Color.clear.contentShape(Rectangle()) }
                     .buttonStyle(.plain)
+                    .focusRing(radius: 8, gap: 0)
                     .padding(-6)
                     .onHover { isHovered = $0 }
                     .onDisappear { isHovered = false }

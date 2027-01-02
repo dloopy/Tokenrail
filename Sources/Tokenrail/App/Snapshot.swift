@@ -109,6 +109,7 @@ enum SnapshotMode {
                 for i in $0.trackers.indices { $0.trackers[i].isVisible = $0.trackers[i].id == "anthropic" }
             }
             m.loadForSnapshot(["anthropic": .sample(claudeLimited)])
+            m.isExpanded = true
             m.hover("anthropic")
             return m
         }
@@ -231,10 +232,41 @@ enum SnapshotMode {
         ]
         for (name, view) in panels { render(view, to: outputDirectory.appending(path: "\(name).png")) }
 
-        for (name, tab, mode) in [("settings-general", SettingsTab.general, DataMode.live), ("settings-demo", .general, .demo), ("settings-costs", .costs, .live), ("settings-advanced", .advanced, .live)] {
-            let m = makeModel { $0.dataMode = mode }
-            m.settingsTab = tab
-            render(SettingsSheet(model: m).frame(width: SettingsWindow.size.width, height: SettingsWindow.size.height, alignment: .top).clipped(), to: outputDirectory.appending(path: "\(name).png"))
+        let settings: [(String, SettingsTab, AppModel)] = [
+            ("settings-general", .general, panelModel(claude: claudeLimited)),
+            ("settings-demo", .general, makeModel { _ in }),
+            ("settings-costs", .costs, panelModel(claude: claudeLimited)),
+            ("settings-costs-demo", .costs, makeModel { _ in }),
+            ("settings-costs-mixed", .costs, panelModel(claude: claudeToday)),
+            ("settings-advanced", .advanced, panelModel(claude: claudeLimited)),
+        ]
+        for (name, tab, model) in settings {
+            model.settingsTab = tab
+            renderWindow(SettingsSheet(model: model), size: SettingsWindow.size, to: outputDirectory.appending(path: "\(name).png"))
+        }
+
+        for (name, tab, y) in [("settings-general-end", SettingsTab.general, 10_000), ("settings-costs-scrolled", .costs, 50), ("settings-advanced-end", .advanced, 10_000)] {
+            let model = panelModel(claude: claudeLimited)
+            model.settingsTab = tab
+            renderWindow(SettingsSheet(model: model), size: SettingsWindow.size, to: outputDirectory.appending(path: "\(name).png")) { window in
+                guard let scroll = window.contentView.flatMap(scrollView), let page = scroll.documentView else { return }
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: min(CGFloat(y), page.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)))
+            }
+        }
+        // Moving through the controls with the Tab key.
+        for (name, presses) in [("settings-keyboard", 1), ("settings-keyboard-switch", 6), ("settings-keyboard-field", 7), ("settings-keyboard-scrolled", 20)] {
+            let model = panelModel(claude: claudeLimited)
+            model.settingsTab = name.hasSuffix("field") ? .advanced : .general
+            renderWindow(SettingsSheet(model: model), size: SettingsWindow.size, to: outputDirectory.appending(path: "\(name).png")) { window in
+                for _ in 0..<presses { press(.tab, in: window) }
+            }
+        }
+        for (name, presses) in [("panel-arrow-keys", 0), ("panel-keyboard", 1)] {
+            let view = panel(panelModel(claude: claudeLimited), now: now)
+            renderWindow(view, size: CGSize(width: 460, height: 700), to: outputDirectory.appending(path: "\(name).png")) { window in
+                if presses == 0 { for _ in 0..<12 { press(.leftArrow, in: window) } }
+                for _ in 0..<presses { press(.tab, in: window) }
+            }
         }
 
         renderIcon(to: outputDirectory.appending(path: "AppIcon-1024.png"))
@@ -299,6 +331,81 @@ enum SnapshotMode {
         else { return }
         try? png.write(to: url)
     }
+
+    /// Believes it has the keyboard, without taking it from anyone.
+    final class KeyedWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var isKeyWindow: Bool { true }
+        /// Escape got through to it.
+        private(set) var wasCancelled = false
+        override func cancelOperation(_ sender: Any?) { wasCancelled = true }
+    }
+
+    /// The view in a real window that stays out of sight.
+    @MainActor
+    static func window(_ view: some View, size: CGSize) -> KeyedWindow {
+        let window = KeyedWindow(
+            contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: size), styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.minimumWindow)))
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(size)
+        window.orderBack(nil)
+        window.becomeKey()
+        return window
+    }
+
+    /// Draws what `ImageRenderer` can't: text fields, menus, scroll views and
+    /// what has the keyboard.
+    @MainActor
+    private static func renderWindow(_ view: some View, size: CGSize, to url: URL, _ use: (NSWindow) -> Void = { _ in }) {
+        let window = window(view, size: size)
+        defer { window.orderOut(nil) }
+        settle()
+        use(window)
+        settle()
+        guard let content = window.contentView, let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return }
+        rep.size = size
+        content.cacheDisplay(in: content.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    @MainActor
+    private static func scrollView(in view: NSView) -> NSScrollView? {
+        view as? NSScrollView ?? view.subviews.lazy.compactMap(scrollView).first
+    }
+
+    enum Key: UInt16 {
+        case tab = 48, escape = 53, leftArrow = 123
+        var characters: String {
+            switch self {
+            case .tab: "\t"
+            case .escape: "\u{1B}"
+            case .leftArrow: "\u{F702}"
+            }
+        }
+    }
+
+    @MainActor
+    static func press(_ key: Key, in window: NSWindow) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: key == .leftArrow ? [.function, .numericPad] : [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.rawValue
+        ) else { return }
+        KeyboardFocus.shared.handle(event) // the monitor only sees real ones
+        window.sendEvent(event)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+    }
+
+    @MainActor
+    private static func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.25)) }
 
     /// 1024 pt app icon: the rail's slab as a squircle with three rings.
     @MainActor
