@@ -88,9 +88,6 @@ Requires an Apple Silicon Mac with macOS 14 or later.
 
 ### Download
 
-> The panel described here is version 1.3.0. Until that's under Releases, build it from source to try it: the
-> download there (1.2.1) has the menu bar ring and the rail.
-
 1. Get `Tokenrail-<version>.zip` from [Releases](https://github.com/dloopy/Tokenrail/releases), unzip it and
    drag **Tokenrail** to Applications.
 2. Open it. macOS will say it can't verify the app, because it isn't notarized by Apple (that needs a paid
