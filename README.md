@@ -28,7 +28,7 @@ drops from it with the answer in one sentence, then every limit, where it's head
   still has room. **⌃⌥T** opens it from anywhere, Escape or a click elsewhere closes it.
 - **Every limit, by name.** A row per tool, a column for its 5-hour limit and one for its weekly limit: how full it is,
   and when it resets (`↻ 21:40`) or, in orange, when it runs out if that comes first. A dashed bar means nobody has
-  read that limit since you last used it.
+  read its level: the limit has likely reset, or you've used it since.
 - **See where it's heading.** A chart runs from the start of the limit's window to its reset: what was read, now,
   and the rest at your average rate so far. Slide along it, or use the arrow keys, for the level at any time.
   It opens on the limit the sentence is about; click any other in the table to chart that one instead.

@@ -30,6 +30,12 @@ public struct WallClock: Sendable {
         distance(date, now) == .thisWeek ? "\(short(date, now: now)) \(hours(date))" : time(date, now: now)
     }
 
+    /// The start of a stretch: "16:40", but "28 Dec" for a week ago, which would
+    /// have the same weekday and time as its end.
+    public func start(_ date: Date, now: Date = Date()) -> String {
+        distance(date, now) == .soon ? hours(date) : day(date)
+    }
+
     /// For the menu bar: "21:40", "Sun" or "10 Jan".
     public func short(_ date: Date, now: Date = Date()) -> String {
         switch distance(date, now) {
@@ -39,12 +45,13 @@ public struct WallClock: Sendable {
         }
     }
 
-    /// The same where even that is too much: "9:40" instead of "9:40 PM". Times
-    /// are never more than half a day away.
+    /// The same where even that is too much: "9:40" instead of "9:40 PM", or
+    /// "9:40p" if "9:40" could also be the one before.
     public func tight(_ date: Date, now: Date = Date()) -> String {
         guard distance(date, now) == .soon, locale.hourCycle != .zeroToTwentyThree else { return short(date, now: now) }
         let parts = calendar.dateComponents([.hour, .minute], from: date)
-        return String(format: "%d:%02d", ((parts.hour ?? 0) + 11) % 12 + 1, parts.minute ?? 0)
+        let hour = parts.hour ?? 0, half = abs(date.timeIntervalSince(now)) < 12 * 3_600 ? "" : hour < 12 ? "a" : "p"
+        return String(format: "%d:%02d", (hour + 11) % 12 + 1, parts.minute ?? 0) + half
     }
 
     /// After a verb: resets "at 21:40", "Sunday at 07:00", "on 10 Jan".

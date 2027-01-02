@@ -1,14 +1,14 @@
 import Foundation
 
 /// Every limit at a glance: a row per source, a column for its short window and
-/// one for its long window. Sources without windows get a single wide cell.
+/// one for its long window. What belongs in neither gets a line of its own.
 public struct LimitTable: Equatable, Sendable {
     public struct Cell: Equatable, Sendable {
         /// The limit it's about. `nil` for money, and when there's nothing.
         public var quota: QuotaUsage?
         /// "63%", "€0.58" or "—".
         public var value: String
-        /// Which limit, where the column doesn't say so.
+        /// Which limit, where there's no column to say so.
         public var label: String?
         /// "↻ 21:40", "out 21:40": when it's back or, if sooner, when it ends.
         /// The same with less detail after it, for when there's no room.
@@ -23,63 +23,62 @@ public struct LimitTable: Equatable, Sendable {
 
     public struct Row: Identifiable, Equatable, Sendable {
         public var reading: TrackerReading
-        /// One per column, or a single one across all of them.
+        /// One per column. Empty when the source has nothing in any of them.
         public var cells: [Cell?]
-        public var isWide: Bool
+        /// Across all the columns: a limit with another window than the rest
+        /// have, the tightest of its quotas per model, or its spend.
+        public var lines: [Cell]
         public var id: String { reading.id }
-
-        fileprivate func shows(_ quota: QuotaUsage) -> Bool { !isWide && cells.contains { $0?.quota?.name == quota.name } }
     }
 
     /// "5-hour", "Weekly". Empty when nobody has windows.
     public var columns: [String]
     public var rows: [Row]
 
-    /// A table of one cell would only repeat what's under it.
-    public var isNeeded: Bool { rows.count > 1 || (rows.first?.cells.compactMap(\.self).count ?? 0) > 1 }
+    /// A table of one level would only repeat what's under it.
+    public var isNeeded: Bool { rows.count > 1 || (rows.first.map { $0.cells.compactMap(\.self).count + $0.lines.count } ?? 0) > 1 }
 
     public init(_ readings: [TrackerReading], currency: CurrencyCode, period: UsagePeriod, now: Date = Date(), clock: WallClock = .current) {
-        let classes = [false, true].map { isLong in
-            readings.map { reading in reading.orderedLimits.filter { ($0.windowMinutes.map { $0 > 1_440 }) == isLong } }
-        }.filter { $0.contains { !$0.isEmpty } }
-        let labels = classes.map { Self.commonLabel($0.flatMap(\.self)) }
-        columns = labels
-        rows = readings.enumerated().map { index, reading in
+        let windows = readings.flatMap(\.quotas).filter { $0.windowMinutes != nil }
+        let columns = [windows.filter { $0.windowMinutes! <= 1_440 }, windows.filter { $0.windowMinutes! > 1_440 }].compactMap(Self.commonLabel)
+        self.columns = columns
+        rows = readings.map { reading in
             guard reading.hasWindows else {
-                return Row(reading: reading, cells: [.summary(reading, currency: currency, period: period, now: now, clock: clock)], isWide: true)
+                return Row(reading: reading, cells: [], lines: [.summary(reading, currency: currency, period: period, now: now, clock: clock)])
             }
-            let cells = classes.indices.map { column -> Cell? in
-                let limits = classes[column][index]
-                return (limits.mostUrgent(now: now) ?? limits.first).map { quota in
-                    .limit(quota, of: reading, label: quota.shortName == labels[column] ? nil : quota.shortName, now: now, clock: clock)
-                }
+            let limits = reading.orderedLimits
+            let cells = columns.map { column in
+                limits.first { $0.shortName == column }.map { Cell.limit($0, of: reading, now: now, clock: clock) }
             }
-            return Row(reading: reading, cells: cells, isWide: false)
+            let others = limits.filter { !columns.contains($0.shortName) }.map { Cell.limit($0, of: reading, label: $0.shortName, now: now, clock: clock) }
+            return Row(reading: reading, cells: cells.contains { $0 != nil } ? cells : [], lines: others)
         }
     }
 
-    /// The limits of a source that have no place in the table, nor under it as `shown`.
+    /// The limits of a source to list under the table, besides the one `shown`
+    /// in full. The table has all of them, but for quotas per model.
     public func rest(of reading: TrackerReading, besides shown: QuotaUsage?) -> [QuotaUsage] {
-        let row = isNeeded ? rows.first { $0.id == reading.id } : nil
-        return reading.orderedLimits.filter { $0.name != shown?.name && row?.shows($0) != true }
+        if isNeeded, reading.hasWindows { return [] }
+        return reading.orderedLimits.filter { $0.name != shown?.name }
     }
 
     /// What most of them are called. Of two, the shortest.
-    private static func commonLabel(_ quotas: [QuotaUsage]) -> String {
-        let counts = Dictionary(grouping: quotas, by: \.shortName)
-        return counts.max { a, b in
+    private static func commonLabel(_ quotas: [QuotaUsage]) -> String? {
+        Dictionary(grouping: quotas, by: \.shortName).max { a, b in
             a.value.count != b.value.count ? a.value.count < b.value.count
                 : (a.value[0].windowMinutes ?? 0, a.key) > (b.value[0].windowMinutes ?? 0, b.key)
-        }?.key ?? ""
+        }?.key
     }
 }
 
 extension LimitTable.Cell {
-    fileprivate static func limit(_ quota: QuotaUsage, of reading: TrackerReading, label: String?, now: Date, clock: WallClock) -> Self {
+    fileprivate static func limit(_ quota: QuotaUsage, of reading: TrackerReading, label: String? = nil, now: Date, clock: WallClock) -> Self {
         var notes = quota.resetsAt.map { ["↻ \(clock.short($0, now: now))", "↻ \(clock.tight($0, now: now))"] } ?? []
         var isWarning = false
+        let isOver = quota.hasJustReset(now: now)
         switch (quota.certainty, quota.forecast(now: now)) {
-        case (.assumed, _): notes = ["reset due"]
+        case _ where isOver: notes = ["just reset"]
+        case (.assumed, _): notes = ["likely reset"]
         case (.unknown, _): notes = ["not read"]
         case (_, .usedUp): isWarning = true
         case (_, .runsOut(let date)):
@@ -87,10 +86,10 @@ extension LimitTable.Cell {
             notes = date.timeIntervalSince(now) < 60 ? ["almost out"] : ["out \(clock.short(date, now: now))", "out \(clock.tight(date, now: now))"]
         default: break
         }
-        let level = quota.isKnown ? "\(quota.percentText) used" : "level unknown"
+        let level = quota.isKnown && !isOver ? "\(quota.percentText) used" : "level unknown"
         return Self(
-            quota: quota, value: quota.percentText, label: label, notes: notes.reduce(into: []) { if $0.last != $1 { $0.append($1) } },
-            fill: quota.certainty == .current || quota.certainty == .atLeast ? quota.used : nil, isWarning: isWarning,
+            quota: quota, value: isOver ? "—" : quota.percentText, label: label, notes: notes.reduce(into: []) { if $0.last != $1 { $0.append($1) } },
+            fill: isOver ? nil : quota.measuredLevel, isWarning: isWarning,
             spoken: "\(reading.title), \(QuotaUsage.phrase(quota.name)): \(level)" + (quota.statusText(now: now).map { ". \($0)" } ?? "")
         )
     }

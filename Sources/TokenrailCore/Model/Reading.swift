@@ -245,8 +245,10 @@ extension TrackerReading {
             let money = hasCost && state == .ready ? ["\(Format.money(spent, currency: code)) at API prices"] : []
             return ([title] + limits + money).joined(separator: ", ")
         case .ready:
-            return "\(title), \(Format.percent(fraction)) of budget used, "
-                + "\(Format.money(spent, currency: code)) spent, \(Format.money(left, currency: code)) left"
+            let money = "\(title), \(Format.money(spent, currency: code)) spent"
+            guard budget > 0 else { return money }
+            return budgetBasis == .typicalDay ? "\(money), \(Format.percent(fraction)) of what’s typical"
+                : "\(money), \(Format.percent(fraction)) of budget used, \(Format.money(left, currency: code)) left"
         case .loading:
             return "\(title), loading"
         case .failed(let why):

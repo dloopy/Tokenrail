@@ -107,7 +107,7 @@ struct HeadlineTests {
     @Test func noReading() {
         let line = headline(reading("Claude Code", [session(0, resetsIn: nil, certainty: .unknown), weekly(0, certainty: .unknown)]))
         #expect(line.text == "No current reading from Claude Code.")
-        #expect(line.detail == "You’ve used it since the last one. The numbers come back with the next.")
+        #expect(line.detail == "You’ve used it since the last one. The level comes back when it reports again.")
         #expect(!line.isWarning)
     }
 
@@ -134,7 +134,7 @@ struct HeadlineTests {
         #expect(!reset.text.contains("fresh") && reset.detail.contains("Claude’s weekly limit: 97%"))
         let minimum = headline(reading("Claude", [nearlyFull]), reading("Codex", [weekly(0.05, certainty: .atLeast)]))
         #expect(minimum.text == "Nothing known runs out before it resets." && minimum.sourceID == "Claude")
-        #expect(minimum.detail == "The tightest is Claude’s weekly limit: 97%, resets at 00:50. Codex is at 5% or more.")
+        #expect(minimum.detail == "The tightest is Claude’s weekly limit: 97% used, resets at 00:50. Codex is at 5% or more.")
     }
 
     @Test func anAssumedResetIsNotAReading() {
@@ -169,7 +169,7 @@ struct HeadlineTests {
     @Test func everythingLasts() {
         let line = headline(reading("Claude Code", [session(0.28), weekly(0.74)]), reading("Codex", [weekly(0.3)]))
         #expect(line.text == "Nothing runs out before it resets.")
-        #expect(line.detail == "The tightest is Claude Code’s weekly limit: 74%, resets Sunday at 07:00.")
+        #expect(line.detail == "The tightest is Claude Code’s weekly limit: 74% used, resets Sunday at 07:00.")
         #expect(line.sourceID == "Claude Code")
     }
 
@@ -536,6 +536,11 @@ struct PanelPreferenceTests {
 
 @Suite("Table of limits")
 struct LimitTableTests {
+    @Test func aWeeklyChartStartsOnADate() {
+        #expect(madrid.start(now.addingTimeInterval(-150 * hour), now: now) == "26 Dec" && madrid.start(now.addingTimeInterval(-3 * hour), now: now) == "17:50")
+    }
+
+
     private func table(_ readings: TrackerReading..., clock: WallClock = madrid) -> LimitTable {
         LimitTable(readings, currency: .eur, period: .today, now: now, clock: clock)
     }
@@ -561,7 +566,7 @@ struct LimitTableTests {
 
     @Test func neverShowsALevelNobodyRead() throws {
         let cells = table(reading("Claude", [session(0, resetsIn: nil, certainty: .assumed), weekly(0, certainty: .unknown)])).rows[0].cells
-        #expect(cells.map { $0?.value } == ["~0%", "—"] && cells.map { $0?.notes } == [["reset due"], ["not read"]])
+        #expect(cells.map { $0?.value } == ["~0%", "—"] && cells.map { $0?.notes } == [["likely reset"], ["not read"]])
         #expect(cells.allSatisfy { $0?.fill == nil && $0?.isWarning == false })
         #expect(cells[1]?.spoken.contains("level unknown") == true)
         let least = try #require(table(reading("Claude", [session(0.5, seen: 1, certainty: .atLeast)])).rows[0].cells[0])
@@ -576,30 +581,54 @@ struct LimitTableTests {
         #expect(notes[0].count == 2 && notes[0][0].hasSuffix("PM") && notes[0][1] == "↻ 10:30")
         #expect(notes[1] == ["↻ Sun"])
         #expect(clock.tight(ISOTimestamp.parse("2027-01-01T23:05:00Z")!, now: now) == "12:05")
+        // Late today, seen in the morning: "10:30" could be this morning's.
+        let morning = ISOTimestamp.parse("2027-01-01T08:00:00Z")!, night = ISOTimestamp.parse("2027-01-01T21:30:00Z")!
+        #expect(clock.tight(night, now: morning) == "10:30p" && madrid.tight(night, now: morning) == "22:30")
     }
 
-    /// Two long limits: the one that matters has the cell, the other is listed.
-    @Test func whatHasNoPlaceIsListedUnderneath() throws {
+    /// Only the window in the header goes in its column.
+    @Test func anotherWindowGetsALineOfItsOwn() throws {
         let spend = QuotaUsage(name: "Monthly spend limit", used: 0.9, resetsAt: now.addingTimeInterval(24 * 20 * hour), windowMinutes: 43_200)
         let claude = reading("Claude", [session(0.1), weekly(0.2), spend]), codex = reading("Codex", [weekly(0.1)])
         let t = table(claude, codex)
-        #expect(t.columns == ["5-hour", "Weekly"])
-        #expect(t.rows[0].cells[1]?.label == "Monthly spend" && t.rows[0].cells[1]?.value == "90%")
-        #expect(t.rest(of: claude, besides: claude.shownQuota(now: now)).map(\.name) == ["Weekly limit"])
+        #expect(t.columns == ["5-hour", "Weekly"] && table(claude).columns == ["5-hour", "Weekly"])
+        #expect(t.rows[0].cells.map { $0?.value } == ["10%", "20%"])
+        let line = try #require(t.rows[0].lines.first)
+        #expect(line.value == "90%" && line.label == "Monthly spend" && line.isWarning && line.notes[0].hasPrefix("out "))
+        #expect(t.rows[1].lines.isEmpty)
+        // All of them are in the table: nothing to list again.
         #expect(t.rest(of: claude, besides: weekly(0.2)).isEmpty)
-        #expect(t.rest(of: codex, besides: weekly(0.1)).isEmpty)
+        // A source with nothing in the columns keeps its line.
+        let monthly = table(claude, reading("Other", [spend]), codex).rows[1]
+        #expect(monthly.cells.isEmpty && monthly.lines.map(\.value) == ["90%"])
+    }
+
+    /// The panel is open when a window ends: the old level isn't the new one's.
+    @Test func aLimitThatHasJustResetHasNoLevel() throws {
+        let over = session(0.95, resetsIn: -0.01)
+        let cell = try #require(table(reading("Claude", [over, weekly(0.1)])).rows[0].cells[0])
+        #expect(cell.value == "—" && cell.fill == nil && cell.notes == ["just reset"] && !cell.isWarning)
+        #expect(over.statusText(now: now) == "Just reset" && !cell.spoken.contains("95"))
+        #expect(!session(0.95).hasJustReset(now: now) && !session(0, resetsIn: nil, certainty: .assumed).hasJustReset(now: now))
+    }
+
+    @Test func moneyIsSpokenAsItIsWritten() {
+        var typical = reading("API", [], spent: 2, budget: 10)
+        #expect(typical.spokenSummary(currency: .eur) == "API, €2.00 spent, 20% of budget used, €8.00 left")
+        typical.budgetBasis = .typicalDay
+        #expect(typical.spokenSummary(currency: .eur) == "API, €2.00 spent, 20% of what’s typical")
     }
 
     @Test func sourcesWithoutWindowsGetOneWideCell() throws {
         let google = reading("Antigravity", [model("Gemini 4 Neon", 0.1), model("Gemini 4 Hydrogen", 0.38)])
         let t = table(google, reading("API", [], spent: 2, budget: 10), reading("Claude", [session(0.1)]))
-        #expect(t.rows.map(\.isWide) == [true, true, false])
-        let quota = try #require(t.rows[0].cells[0]), money = try #require(t.rows[1].cells[0])
+        #expect(t.rows.map(\.cells.isEmpty) == [true, true, false])
+        let quota = try #require(t.rows[0].lines.first), money = try #require(t.rows[1].lines.first)
         #expect(quota.value == "38%" && quota.label == "Gemini 4 Hydrogen" && quota.notes == ["↻ Mon"])
         #expect(money.value == "€2.00" && money.notes == ["20% of budget", "20%"] && money.fill == 0.2 && money.quota == nil)
         // All of its quotas are listed: the table has only one.
         #expect(t.rest(of: google, besides: google.shownQuota(now: now)).count == 2)
-        let failed = table(reading("Claude", [], state: .failed("No logs")), google).rows[0].cells[0]
+        let failed = table(reading("Claude", [], state: .failed("No logs")), google).rows[0].lines.first
         #expect(failed?.value == "—" && failed?.fill == nil)
     }
 

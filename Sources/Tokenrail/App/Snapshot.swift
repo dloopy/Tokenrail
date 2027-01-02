@@ -368,6 +368,7 @@ enum SnapshotMode {
     /// what has the keyboard.
     @MainActor
     private static func renderWindow(_ view: some View, size: CGSize, to url: URL, _ use: (NSWindow) -> Void = { _ in }) {
+        KeyboardFocus.shared.windowOpened()
         let window = window(view, size: size)
         defer { window.orderOut(nil) }
         settle()

@@ -86,7 +86,12 @@ struct DropView: View {
                 case .open:
                     Group {
                         if state.contentHeight > state.maxBodyHeight {
-                            ScrollView { openContent }.frame(height: state.maxBodyHeight)
+                            ScrollViewReader { reader in
+                                ScrollView { openContent }.frame(height: state.maxBodyHeight)
+                                    .environment(\.scrollToFocus) { control in
+                                        withAnimation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion)) { reader.scrollTo(control) }
+                                    }
+                            }
                         } else {
                             openContent
                         }
@@ -201,7 +206,8 @@ struct DropContent: View {
 
     private func content(now: Date) -> some View {
         let shown = model.shown, readings = model.readings
-        let line = Headline.make(readings, currency: shown.currency.code, period: shown.period, now: now, clock: clock)
+        let line = shown.dataMode == .live
+            ? Headline.make(readings, currency: shown.currency.code, period: shown.period, now: now, clock: clock) : .notYours(isSample: shown.dataMode == .demo)
         let id = state.selectedID ?? line.sourceID
         let selected = readings.first { $0.id == id } ?? readings.first
         let shownQuota = selected?.shownQuota(preferring: selected.flatMap { state.charted[$0.id] }, now: now)
@@ -216,8 +222,13 @@ struct DropContent: View {
                 }
                 .kerning(-0.2).foregroundStyle(Theme.primaryText)
                 .accessibilityAddTraits(.isHeader)
-                let detail = shown.dataMode == .live ? line.detail : "\(shown.dataMode == .demo ? "These are sample numbers" : "From the token mix you entered"). Turn on real usage in Settings."
-                if !detail.isEmpty { Text(detail).font(.system(size: 13)).foregroundStyle(Theme.secondaryText) }
+                if !line.detail.isEmpty { Text(line.detail).font(.system(size: 13)).foregroundStyle(Theme.secondaryText) }
+                if shown.dataMode != .live {
+                    Button("Use my real usage") { model.draft.dataMode = .live }
+                        .buttonStyle(CapsuleButtonStyle())
+                        .focusRing(radius: 14)
+                        .padding(.top, 8)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -343,11 +354,11 @@ private struct SourceDetail: View {
                     PanelRow(name: quota.name, value: "", note: time)
                 }
             } else {
-                PanelRow(name: quota.name, value: quota.percentText, note: time)
+                PanelRow(name: quota.name, value: level(quota), note: time)
             }
             if let chart {
                 LimitChartView(
-                    chart: chart, name: quota.name, accent: reading.accent, isMinimum: quota.certainty == .atLeast, clock: clock,
+                    chart: chart, name: "\(reading.title), \(QuotaUsage.phrase(quota.name))", accent: reading.accent, isMinimum: quota.certainty == .atLeast, clock: clock,
                     takesKeyboard: state.chartTakesKeyboard, asked: $state.inspected
                 )
             } else {
@@ -356,6 +367,8 @@ private struct SourceDetail: View {
             }
         }
     }
+
+    private func level(_ quota: QuotaUsage) -> String { LimitRow.level(quota, now: now) }
 
     private var note: String? {
         switch reading.state {
@@ -377,8 +390,8 @@ private struct LimitRow: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            PanelRow(name: quota.name, value: quota.percentText, note: Self.status(quota, now: now, clock: clock))
-            LevelBar(fill: quota.certainty == .current || quota.certainty == .atLeast ? quota.used : nil, accent: accent, isHovered: isHovered)
+            PanelRow(name: quota.name, value: Self.level(quota, now: now), note: Self.status(quota, now: now, clock: clock))
+            LevelBar(fill: quota.hasJustReset(now: now) ? nil : quota.measuredLevel, accent: accent, isHovered: isHovered)
         }
         .overlay {
             if let onPick {
@@ -393,8 +406,14 @@ private struct LimitRow: View {
         }
     }
 
+    /// "45% used", or "—".
+    static func level(_ quota: QuotaUsage, now: Date) -> String {
+        quota.isKnown && !quota.hasJustReset(now: now) ? "\(quota.percentText) used" : "—"
+    }
+
     static func status(_ quota: QuotaUsage, now: Date, clock: WallClock) -> String {
-        switch quota.certainty {
+        if quota.hasJustReset(now: now) { return "just reset" }
+        return switch quota.certainty {
         case .assumed: "should have reset"
         case .unknown: "used since the last reading"
         case .current, .atLeast: quota.resetsAt.map { "resets \(clock.brief($0, now: now))" } ?? ""
@@ -440,7 +459,13 @@ private struct SpendSection: View {
                 }
                 .padding(.bottom, 5)
             }
-            PanelRow(name: reading.isQuota ? "At API prices" : "Spent", value: Format.money(reading.spent, currency: currency), note: period.title, isQuiet: reading.isQuota)
+            // On a plan it isn't what you paid, nor the sum of the list above.
+            let spent = Format.money(reading.spent, currency: currency)
+            if reading.isQuota {
+                PanelRow(name: "\(period.title), at API prices", value: "", note: spent, isQuiet: true)
+            } else {
+                PanelRow(name: "Spent", value: spent, note: period.title)
+            }
         }
         .font(.system(size: 13))
     }

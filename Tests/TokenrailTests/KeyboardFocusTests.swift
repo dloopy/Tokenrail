@@ -34,7 +34,7 @@ struct KeyboardFocusTests {
 
     /// Two pictures of Settings with a control focused: nothing may be drawn
     /// around it until Tab has been pressed.
-    @Test("A window opens without a ring")
+    @Test("A window opens without a ring", .enabled("buttons only take focus with Keyboard navigation on in macOS") { @MainActor in NSApplication.shared.isFullKeyboardAccessEnabled })
     func opensWithoutRing() throws {
         _ = NSApplication.shared
         KeyboardFocus.shared.windowOpened()
@@ -50,17 +50,34 @@ struct KeyboardFocusTests {
         let opened = try #require(settled())
         KeyboardFocus.shared.handle(click())
         #expect(settled() == opened)
-        // Buttons only take focus with "Keyboard navigation" on in macOS.
-        guard NSApp.isFullKeyboardAccessEnabled else { return }
         KeyboardFocus.shared.handle(key(48))
         #expect(settled() != opened)
         KeyboardFocus.shared.handle(click())
         #expect(settled() == opened)
     }
 
+    /// A chart can also come up because the numbers changed.
+    @Test("A new chart doesn't take the focus from where Tab led")
+    func tabKeepsItsPlace() throws {
+        _ = NSApplication.shared
+        let quota = QuotaUsage(name: "5-hour limit", used: 0.5, resetsAt: Date().addingTimeInterval(7_200), windowMinutes: 300)
+        let chart = try #require(LimitChart.make(quota, points: [], now: Date()))
+        let state = DropState()
+        KeyboardFocus.shared.handle(key(48))
+        defer { KeyboardFocus.shared.handle(click()) }
+        let view = LimitChartView(chart: chart, name: quota.name, accent: .coral, isMinimum: false, clock: .current, takesKeyboard: true, asked: Binding { state.inspected } set: { state.inspected = $0 })
+        let window = SnapshotMode.window(view.focusEffectDisabled(), size: CGSize(width: 400, height: 120))
+        defer { window.orderOut(nil) }
+        window.makeFirstResponder(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        SnapshotMode.press(.leftArrow, in: window)
+        #expect(state.inspected == nil)
+    }
+
     @Test("The arrow keys move along the chart as soon as it's there")
     func arrowsWorkAtOnce() throws {
         _ = NSApplication.shared
+        KeyboardFocus.shared.windowOpened()
         let now = Date()
         let quota = QuotaUsage(name: "5-hour limit", used: 0.5, resetsAt: now.addingTimeInterval(7_200), windowMinutes: 300)
         let chart = try #require(LimitChart.make(quota, points: [], now: now))

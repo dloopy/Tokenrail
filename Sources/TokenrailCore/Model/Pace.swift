@@ -81,6 +81,7 @@ extension QuotaUsage {
     /// One line under a limit: where it's heading, or else when it resets, or
     /// why there's no number.
     public func statusText(now: Date = Date()) -> String? {
+        if hasJustReset(now: now) { return "Just reset" }
         if let pace = paceText(now: now) { return pace }
         let seen = observedAt.map { Format.age(of: $0, now: now) }
         let reset = resetsAt.map { "resets in \(Format.countdown(to: $0, now: now))" }

@@ -46,6 +46,13 @@ public struct QuotaUsage: Identifiable, Equatable, Sendable {
 
     public var isKnown: Bool { certainty != .unknown }
 
+    /// 0 … 1, if somebody read it.
+    public var measuredLevel: Double? { certainty == .current || certainty == .atLeast ? used : nil }
+
+    /// Its window has ended since this was put together: the level was the old
+    /// window's. Lasts until the next refresh.
+    public func hasJustReset(now: Date = Date()) -> Bool { isKnown && resetsAt.map { $0 <= now } ?? false }
+
     public var windowStart: Date? {
         guard let resetsAt, let windowMinutes else { return nil }
         return resetsAt.addingTimeInterval(-Double(windowMinutes) * 60)

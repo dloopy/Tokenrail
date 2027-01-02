@@ -37,32 +37,40 @@ struct LimitTableView: View {
 
     private func row(_ row: LimitTable.Row) -> some View {
         let isSelected = row.id == selected?.source
-        return HStack(spacing: Self.gap) {
-            HStack(spacing: 8) {
-                ProviderGlyph(provider: row.reading.provider, tint: row.reading.accent.tip.opacity(row.reading.hasLevel ? 1 : 0.5))
-                    .frame(width: Self.glyph, height: Self.glyph)
-                Text(row.reading.title).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
-                    .lineLimit(1).minimumScaleFactor(0.85)
-            }
-            .frame(width: nameWidth, alignment: .leading).frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture { onPick(row.reading, nil) }
-            .help(row.reading.title)
-            .accessibilityHidden(true)
-
-            ForEach(row.cells.indices, id: \.self) { index in
-                if let cell = row.cells[index] {
-                    LimitCell(
-                        cell: cell, accent: row.reading.accent, selection: selection,
-                        isSelected: isSelected && (row.isWide || cell.quota?.name == selected?.limit)
-                    ) { onPick(row.reading, row.isWide ? nil : cell.quota) }
-                } else {
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+        let lines: [[LimitTable.Cell?]] = (row.cells.isEmpty ? [] : [row.cells]) + row.lines.map { [$0] }
+        return VStack(spacing: 2) {
+            ForEach(lines.indices, id: \.self) { line in
+                HStack(spacing: Self.gap) {
+                    if line == 0 { name(row.reading, isSelected: isSelected) } else { Color.clear.frame(width: nameWidth, height: 1) }
+                    ForEach(lines[line].indices, id: \.self) { index in
+                        if let cell = lines[line][index] {
+                            LimitCell(
+                                cell: cell, accent: row.reading.accent, selection: selection,
+                                isSelected: isSelected && (!row.reading.hasWindows || cell.quota?.name == selected?.limit)
+                            ) { onPick(row.reading, row.reading.hasWindows ? cell.quota : nil) }
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                        }
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func name(_ reading: TrackerReading, isSelected: Bool) -> some View {
+        HStack(spacing: 8) {
+            ProviderGlyph(provider: reading.provider, tint: reading.accent.tip.opacity(reading.hasLevel ? 1 : 0.5))
+                .frame(width: Self.glyph, height: Self.glyph)
+            Text(reading.title).font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
+                .lineLimit(1).minimumScaleFactor(0.85)
+        }
+        .frame(width: nameWidth, alignment: .leading).frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { onPick(reading, nil) }
+        .help(reading.title)
+        .accessibilityHidden(true)
     }
 }
 
@@ -110,8 +118,7 @@ private struct LimitCell: View {
     private var note: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(cell.notes, id: \.self) { Text($0).fixedSize() }
-            // Next to a name there may be no room at all: the name matters more.
-            if cell.label != nil { Text(verbatim: "") } else if let last = cell.notes.last { Text(last).minimumScaleFactor(0.8) }
+            if let last = cell.notes.last { Text(last).minimumScaleFactor(0.8) }
         }
         .font(.system(size: 11, weight: cell.isWarning ? .medium : .regular))
         .foregroundStyle(cell.isWarning ? Theme.warning : Theme.tertiaryText)
@@ -131,7 +138,7 @@ struct LevelBar: View {
     var body: some View {
         GeometryReader { geo in
             if let fill {
-                Capsule().fill(.white.opacity(isHovered ? 0.2 : 0.11))
+                Capsule().fill(.white.opacity(isHovered ? 0.26 : 0.18))
                 Capsule().fill(accent.tip).frame(width: fill > 0 ? max(Self.height, geo.size.width * fill) : 0)
                     .animation(Theme.animation(Theme.ringFill, reduceMotion: reduceMotion), value: fill)
             } else {

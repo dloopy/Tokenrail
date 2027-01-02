@@ -27,7 +27,7 @@ struct LimitChartView: View {
                 lines(width)
                 cursor(at, level, width)
                 HStack {
-                    Text(clock.brief(chart.start, now: chart.now))
+                    Text(clock.start(chart.start, now: chart.now))
                     Spacer()
                     Text("resets \(clock.brief(chart.end, now: chart.now))")
                 }
@@ -47,7 +47,8 @@ struct LimitChartView: View {
         .focusable()
         .focusRing(radius: 8, gap: 5)
         .focused($isFocused)
-        .onAppear { if takesKeyboard { isFocused = true } }
+        // Never away from where Tab has led.
+        .onAppear { if takesKeyboard, !KeyboardFocus.shared.isVisible { isFocused = true } }
         .onKeyPress(.leftArrow) { step(-1) }
         .onKeyPress(.rightArrow) { step(1) }
         .onChange(of: isFocused) { if !isFocused { asked = nil } }
@@ -79,8 +80,8 @@ struct LimitChartView: View {
         if level.isUsedUp { return isNow ? "used up" : when + "used up" }
         guard let used = level.used else { return when + "no forecast yet" }
         // Since the last reading there may have been more.
-        if isMinimum, let last = chart.measured.last, date > last.at { return when + "\(Format.percent(used)) or more" }
-        return when + (isNow ? "" : "about ") + Format.percent(used)
+        if isMinimum, let last = chart.measured.last, date > last.at { return isNow ? "\(Format.percent(used)) or more used" : when + "\(Format.percent(used)) or more" }
+        return isNow ? "\(Format.percent(used)) used now" : "\(when)about \(Format.percent(used))"
     }
 
     private func lines(_ width: CGFloat) -> some View {

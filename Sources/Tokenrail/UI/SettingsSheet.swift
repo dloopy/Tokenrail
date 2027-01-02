@@ -485,7 +485,7 @@ private struct CostsTab: View {
         switch model.shown.dataMode {
         case .demo: "Demo estimates use \(Format.multiplier(model.shown.demoRateMultiplier)) example rates by default."
         case .manual: "Manual estimates: your daily token mix × each model’s rates."
-        case .live: "Used is what each ring shows: the tightest plan limit when the tool reports one (Claude Code, Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it’s what the work would have cost, not what you paid."
+        case .live: "Used is the tightest plan limit when the tool reports one (Claude Code, Codex, Antigravity), otherwise spend against your typical day or your budget. Spend from local history is priced at public API rates, so on a subscription it’s what the work would have cost, not what you paid."
         }
     }
 

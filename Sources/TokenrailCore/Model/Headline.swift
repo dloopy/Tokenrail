@@ -21,6 +21,12 @@ public struct Headline: Equatable, Sendable {
         self.isWarning = isWarning
     }
 
+    /// For numbers that aren't about your own use.
+    public static func notYours(isSample: Bool) -> Headline {
+        isSample ? Headline("These are sample numbers.", "See how long your own plan will last. Your usage is read on this Mac and stays on it.")
+            : Headline("An estimate, not your usage.", "It comes from the token mix you entered in Settings.")
+    }
+
     /// Below this, a limit still leaves room for real work.
     static let roomLevel = 0.8
     /// A reset is news for this long. An unused tool would repeat it forever.
@@ -65,7 +71,7 @@ public struct Headline: Equatable, Sendable {
             source.quotas.filter { $0.certainty == .atLeast }.map(\.used).max().map { "\(source.title) is at \(Format.percent($0)) or more." }
         }.joined(separator: " ")
         let isComplete = missing.isEmpty && minimums.isEmpty
-        let tightestText = "The tightest is \(owner.title)’s \(limit): \(tightest.percentText)\(reset)."
+        let tightestText = "The tightest is \(owner.title)’s \(limit): \(tightest.percentText) used\(reset)."
         func answer(_ text: String, _ detail: String = tightestText) -> Headline {
             Headline(text, join(detail, minimums, missing), about: owner, limit: tightest.name)
         }
@@ -100,7 +106,7 @@ public struct Headline: Equatable, Sendable {
     private static func unread(_ sources: [TrackerReading]) -> Headline {
         Headline(
             "No current reading from \(list(sources.map(\.title))).",
-            "You’ve used \(sources.count == 1 ? "it" : "them") since the last one. The numbers come back with the next.",
+            "You’ve used \(sources.count == 1 ? "it" : "them") since the last one. The level comes back when \(sources.count == 1 ? "it reports" : "they report") again.",
             about: sources.first
         )
     }

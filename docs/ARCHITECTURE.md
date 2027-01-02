@@ -78,8 +78,9 @@ Preferences ──► UsageSource (demo | manual | live) ──► [trackerID: T
 - Sources only report the present, so `LimitTrail` remembers the readings of each limit's current window for the
   chart (at most 200 each, in `limit-trail.json`). `LimitChart` joins them from zero at the window's start and adds
   the same average-rate forecast the menu bar uses, so the two never disagree.
-- `LimitTable` decides what the panel's table says: a column for windows up to a day and one for longer ones, each with
-  the most urgent limit of its kind. Limits without a place there (`rest(of:besides:)`) are listed under the chart.
+- `LimitTable` decides what the panel's table says: a column for the usual window up to a day and one for the usual longer
+  one. A limit with another window (a monthly spend limit) gets a line of its own under its source. Of quotas per model
+  only the tightest is there; all of them are listed below (`rest(of:besides:)`).
   `LimitTableView` only draws it.
 - The limit shown in full is `TrackerReading.shownQuota`: the one you clicked, or else the most urgent. If it can't be
   charted, the panel says why instead.
