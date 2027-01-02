@@ -87,7 +87,9 @@ struct DropView: View {
                     Group {
                         if state.contentHeight > state.maxBodyHeight {
                             ScrollViewReader { reader in
-                                ScrollView { openContent }.frame(height: state.maxBodyHeight)
+                                ScrollView { openContent }
+                                    .safeAreaPadding(.vertical, 8) // for the focus ring, where Tab leads
+                                    .frame(height: state.maxBodyHeight)
                                     .environment(\.scrollToFocus) { control in
                                         withAnimation(Theme.animation(Theme.snappy, reduceMotion: reduceMotion)) { reader.scrollTo(control) }
                                     }

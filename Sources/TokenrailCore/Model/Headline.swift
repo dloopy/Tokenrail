@@ -41,7 +41,10 @@ public struct Headline: Equatable, Sendable {
         guard !limited.isEmpty else { return money(readings, currency: currency, period: period) }
         let levels = known.flatMap(\.quotas).filter(\.isKnown)
         guard let tightest = levels.mostUrgent(now: now), let owner = known.first(where: { $0.quotas.contains(tightest) })
-        else { return unread(limited) }
+        else {
+            guard let source = known.first(where: { $0.quotas.contains { $0.hasJustReset(now: now) } }) else { return unread(limited) }
+            return Headline("\(source.title) has just reset.", "Its new level comes with the next reading.", about: source)
+        }
 
         let limit = QuotaUsage.phrase(tightest.name)
         let reset = tightest.resetsAt.map { ", resets \(clock.moment($0, now: now))" } ?? ""

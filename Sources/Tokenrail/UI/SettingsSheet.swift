@@ -433,8 +433,8 @@ private struct CostsTab: View {
 
                     // Plan limits (used, time to reset), then each model's spend.
                     ForEach(reading.orderedLimits) { quota in
-                        subRow(quota.name, used: quota.percentText, spent: "",
-                               left: quota.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "")
+                        subRow(quota.name, used: quota.hasJustReset() ? "—" : quota.percentText, spent: "",
+                               left: quota.hasJustReset() ? "just reset" : quota.resetsAt.map { "↻ " + Format.countdown(to: $0) } ?? "")
                     }
                     ForEach(reading.models.prefix(6)) { line in
                         subRow(line.name, used: "", spent: Format.money(line.spent, currency: code), left: "")
@@ -472,7 +472,8 @@ private struct CostsTab: View {
 
     private func used(_ reading: TrackerReading) -> String {
         guard reading.state == .ready else { return "—" }
-        return reading.isQuota ? reading.bindingQuota?.percentText ?? "—" : Format.percent(reading.fraction)
+        guard reading.isQuota else { return Format.percent(reading.fraction) }
+        return reading.quotas.filter { $0.isKnown && !$0.hasJustReset() }.max { $0.used < $1.used }?.percentText ?? "—"
     }
 
     /// The limits' own rows say when they reset.

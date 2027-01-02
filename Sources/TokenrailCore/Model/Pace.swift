@@ -105,11 +105,10 @@ extension QuotaUsage {
 }
 
 extension Sequence where Element == QuotaUsage {
-    /// The limit most likely to stop you, among those with a known level. One
-    /// that has just reset, and hasn't been read since, only if there's no other.
+    /// The limit most likely to stop you, among those with a known level. Not
+    /// one that has just reset: that level is history.
     public func mostUrgent(now: Date = Date()) -> QuotaUsage? {
-        let known = filter(\.isKnown), running = known.filter { $0.resetsAt.map { $0 > now } ?? true }
-        return (running.isEmpty ? known : running).max { $0.urgency(now: now) < $1.urgency(now: now) }
+        filter { $0.isKnown && !$0.hasJustReset(now: now) }.max { $0.urgency(now: now) < $1.urgency(now: now) }
     }
 }
 
@@ -140,7 +139,7 @@ public struct MenuBarSummary: Equatable, Sendable {
             return MenuBarSummary(text: text, fraction: quota.used, isMeasured: quota.certainty == .current || quota.certainty == .atLeast, detail: "\(owner.title) \(quota.name): \(quota.percentText) used\(pace)")
         }
         if let unread = readings.first(where: { $0.state == .ready && !$0.quotas.isEmpty }) {
-            return MenuBarSummary(text: "—", fraction: 0, isMeasured: false, detail: "\(unread.title): no reading of your limits since you last used it")
+            return MenuBarSummary(text: "—", fraction: 0, isMeasured: false, detail: unread.quotas.contains { $0.hasJustReset(now: now) } ? "\(unread.title) has just reset" : "\(unread.title): no reading of your limits since you last used it")
         }
         let priced = readings.filter { $0.state == .ready && $0.hasCost }
         guard !priced.isEmpty else { return nil }

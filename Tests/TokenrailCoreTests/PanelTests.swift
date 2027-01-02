@@ -609,6 +609,10 @@ struct LimitTableTests {
         let cell = try #require(table(reading("Claude", [over, weekly(0.1)])).rows[0].cells[0])
         #expect(cell.value == "—" && cell.fill == nil && cell.notes == ["just reset"] && !cell.isWarning)
         #expect(over.statusText(now: now) == "Just reset" && !cell.spoken.contains("95"))
+        // Nothing above the table may say otherwise.
+        #expect(headline(reading("Claude", [over])).text == "Claude has just reset.")
+        let bar = MenuBarSummary.make([reading("Claude", [over])], currency: .eur, period: .today, now: now, clock: madrid)
+        #expect(bar?.text == "—" && bar?.isMeasured == false && bar?.detail == "Claude has just reset")
         #expect(!session(0.95).hasJustReset(now: now) && !session(0, resetsIn: nil, certainty: .assumed).hasJustReset(now: now))
     }
 
